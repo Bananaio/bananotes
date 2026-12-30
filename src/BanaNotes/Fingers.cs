@@ -46,7 +46,7 @@ internal sealed class Fingers : IDisposable
 
     private readonly IManager _manager; private readonly IUpdater _updater; private readonly IViewport _view; private readonly IContent _content; private readonly IntPtr _window;
     private readonly float[] _matrix = new float[6];
-    private double _scale = 1, _x, _y; private bool _on; private int _still, _slow;
+    private double _scale = 1, _x, _y; private bool _on, _ran; private int _still, _slow;
 
     private Fingers(IntPtr window)
     {
@@ -68,7 +68,7 @@ internal sealed class Fingers : IDisposable
     public bool Take(uint pointer)
     {
         if (!GetPointerType(pointer, out int type) || type != PT_TOUCHPAD) return false;
-        try { if (!_on) Home(); _view.SetContact(pointer); _on = true; Gliding = false; _still = _slow = 0; return true; } catch (COMException) { return false; }
+        try { if (!_on) Home(); _view.SetContact(pointer); _on = true; _ran = Gliding = false; _still = _slow = 0; return true; } catch (COMException) { return false; }
     }
 
     /// <summary>What happened since the last picture, in pixels of the screen. Null when nothing moves.</summary>
@@ -81,7 +81,7 @@ internal sealed class Fingers : IDisposable
             double scale = _matrix[0]; var by = new Vector(_matrix[4] - _x, _matrix[5] - _y); double more = scale > 0 ? scale / _scale : 1;
             if (scale > 0) (_scale, _x, _y) = (scale, _matrix[4], _matrix[5]);
             // Between fingers coming down and the first movement it isn't running yet.
-            if (now is Status.Running or Status.Inertia) _still = 0; else if (++_still > 12 || _x != 0 || _y != 0 || _scale != 1) { _on = Gliding = false; Home(); }
+            if (now is Status.Running or Status.Inertia) { _still = 0; _ran = true; } else if (++_still > (_ran ? 1 : 12)) { _on = Gliding = false; Home(); }
             // The last part of a glide is too slow to be seen, but would keep the page drawing for another second.
             _slow = Gliding && by.LengthSquared < 0.09 ? _slow + 1 : 0; if (_slow > 10) Stop();
             return (by, more);

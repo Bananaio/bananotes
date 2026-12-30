@@ -46,12 +46,22 @@ internal static partial class UiTest
                 foreach (var (from, to, name) in new[] { (12.0, 34.0, "apart"), (34, 12, "together") })
                 {
                     worst = 0; await Do(async () => { under = c.ToPage(spot); CompositionTarget.Rendering += Under; await pad.Move(320, t => { double r = (from + (to - from) * t) / 2; return [(55 - r, 35 + r * 0.3), (55 + r, 35 - r * 0.3)]; }, 40); }, 700); CompositionTarget.Rendering -= Under;
-                    Check(name == "apart" ? c.Zoom > 1.6 : c.Zoom < 0.62, $"fingers {name}: zoom {c.Zoom:0.00}"); Check(worst < 8 && log.All(l => l == "HIT"), $"the place under the pointer stays ({worst:0.0} px)");
+                    Check(name == "apart" ? c.Zoom > 1.6 : c.Zoom < 0.62, $"fingers {name}: zoom {c.Zoom:0.00}"); Check(worst < 8 && log.All(l => l == "HIT"), $"the place under the pointer stays ({worst:0.0} px, the mouse was moved by {WhereIsMouse().X - (int)at.X},{WhereIsMouse().Y - (int)at.Y})");
                 }
                 await Do(async () => { for (int i = 0; i < 4; i++) { await pad.Move(160, t => [(48 - 22 * t, 35), (62 + 22 * t, 35)]); await Task.Delay(60); } }, 500); Check(c.Zoom is > 5.8 and <= NoteCanvas.MaxZoom, $"zooming ends at the largest size ({c.Zoom:0.0})");
                 var (way, _) = await Do(() => pad.Swipe(-10, -10, 200, 60), 700); Check(Math.Abs(c.Zoom - 1) < 1e-9 && way.X > 50 && way.Y > 50, "moving works again after zooming, at the same size");
             }
             { double small = 0; keybd_event(0x11, 0, 0, 0); try { c.ZoomTo(1); await pad.Swipe(0, 12, 200); await Task.Delay(400); small = c.Zoom; } finally { keybd_event(0x11, 0, 2, 0); } Check(small != 1, $"with Ctrl, fingers zoom like a wheel ({small:0.00})"); await Task.Delay(100); }
+            // None gets lost, also right after a pinch, which leaves tiny remainders of rounding behind
+            {
+                int moved = 0, zoomed = 0;
+                for (int i = 0; i < 12; i++)
+                {
+                    double end = i % 2 == 0 ? 34 : 12, begin = 46 - end; c.ZoomTo(1); await pad.Move(120, t => { double r = (begin + (end - begin) * t) / 2; return [(55 - r, 35), (55 + r, 35)]; }); await Task.Delay(90); if (Math.Abs(c.Zoom - 1) > 0.15) zoomed++;
+                    c.ZoomTo(1); c.ScrollTo(2500, 2500); await pad.Swipe(-7, i % 3 * 5 - 5, 90, 60); await Task.Delay(60); if (c.ViewOrigin.X > 2520) moved++; await Task.Delay(i * 9);
+                }
+                Check(zoomed == 12 && moved == 12, $"every one of many quick gestures counts ({zoomed} and {moved} of 12)");
+            }
             // Edges, other pages, and the list beside the page
             { c.ZoomTo(1); c.ScrollTo(0, 0); await pad.Swipe(14, 14, 150); await Task.Delay(900); Check(c.ViewOrigin.X <= 0 && c.ViewOrigin.X >= c.Extent.Left && c.ViewOrigin.Y >= c.Extent.Top, "stops at the edge of the page"); }
             {
