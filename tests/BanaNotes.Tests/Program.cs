@@ -391,6 +391,15 @@ Test("page file keeps every value", () =>
         var old = Path.Combine(dir, "old-backup"); Directory.CreateDirectory(old); File.WriteAllText(Path.Combine(old, "settings.json"), """{"CloudBackup":true}"""); var os = new Library(old); os.SaveSettings(); Check(os.Settings.BackupTo is ["Let's Go Cloud"] && !File.ReadAllText(Path.Combine(old, "settings.json")).Contains("CloudBackup"), "automatic backups stay on after the update");
         var doc = new PageDoc(new PageFile { Id = Guid.NewGuid(), Items = [new TextItem { Text = "a", Z = 1 }] }); var a = doc.Items.OfType<TextItem>().Single(); Check(doc.Snapshot((a.Id, a with { Text = "ab" })).Items is [TextItem { Text: "ab" }] && doc.Snapshot((a.Id, null)).Items.Length == 0 && doc.Snapshot().Items is [TextItem { Text: "a" }], "text being typed is saved in place of the old one");
     });
+    Test("nothing personal in the program", () =>
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var f in new[] { "BanaNotes.dll", "BanaNotes.Agent.dll" })
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, f));
+            Check(!System.Text.Encoding.Latin1.GetString(bytes).Contains(home, StringComparison.OrdinalIgnoreCase) && !System.Text.Encoding.Unicode.GetString(bytes).Contains(home, StringComparison.OrdinalIgnoreCase), f + " doesn't name the folder it was built in");
+        }
+    });
     Test("AI agents", () => AgentTest.Rules(Directory.CreateDirectory(Path.Combine(dir, "agents")).FullName, MiniPdf("Fourier transform basics", 0), Check));
     Test("backup", () => BackupTest.Rules(Directory.CreateDirectory(Path.Combine(dir, "backup")).FullName, File.ReadAllBytes(pdf), Check));
     Test("search in a PDF", () =>

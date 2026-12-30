@@ -8,7 +8,10 @@ A private notebook for Windows, made for pen tablets. Write by hand, drop in lec
 
 ## Start
 
-Get the .NET 10 SDK, run `.\build.ps1 -Package`, and open `dist\BanaNotes\BanaNotes.exe`. The finished folder runs on any 64-bit Windows 10 or 11 PC, without .NET. To move the app, move the whole `BanaNotes` folder, not just the exe.
+1. Download the zip from [Releases](https://github.com/Bananaio/bananotes/releases/latest) and unpack it.
+2. Open `BanaNotes.exe` in the unpacked folder.
+
+It runs on any 64-bit Windows 10 or 11 PC. .NET is included. The app isn't signed, so Windows may warn about an unknown publisher; **More info > Run anyway** starts it. You can also [build it yourself](#build). To move the app, move the whole `BanaNotes` folder, not just the exe.
 
 ### Pen tablet
 

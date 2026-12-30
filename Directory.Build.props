@@ -1,0 +1,6 @@
+<Project>
+  <!-- Compiled files name the folder they were built in, and with it the Windows user. This puts a neutral name there. -->
+  <PropertyGroup>
+    <PathMap>$(MSBuildThisFileDirectory.Replace(',', ',,').Replace('=', '=='))=C:\BanaNotes\</PathMap>
+  </PropertyGroup>
+</Project>
