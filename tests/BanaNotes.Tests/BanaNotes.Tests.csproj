@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>..\..\src\BanaNotes\app.manifest</ApplicationManifest>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- As in the app itself. Without it these tests fail as soon as a tablet is connected. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
+  </ItemGroup>
+  <ItemGroup><ProjectReference Include="..\..\src\BanaNotes\BanaNotes.csproj" /><ProjectReference Include="..\..\src\BanaNotes.Agent\BanaNotes.Agent.csproj" /></ItemGroup>
+</Project>

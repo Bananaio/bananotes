@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>BanaNotes</AssemblyName>
+    <RootNamespace>BanaNotes</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <NuGetAudit>false</NuGetAudit>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The packaged app finds its private copy of .NET in the "runtime" folder beside it. -->
+    <AppHostDotNetSearch>AppRelative;EnvironmentVariable;Global</AppHostDotNetSearch>
+    <AppHostRelativeDotNet>runtime</AppHostRelativeDotNet>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Pen input is read straight from Windows (see PenInput.cs), so WPF's own older pen stack is off. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
+    <Content Include="..\..\third_party\pdfium\pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="app.ico" />
+    <!-- Shared with other apps, see app-backup\APP-BACKUP.md. -->
+    <Compile Include="..\..\app-backup\CloudBackup.cs" Link="CloudBackup.cs" />
+    <InternalsVisibleTo Include="BanaNotes.Tests" />
+    <InternalsVisibleTo Include="BanaNotes.Agent" />
+  </ItemGroup>
+</Project>
