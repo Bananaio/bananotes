@@ -1,14 +1,14 @@
 # Backing up an app
 
-This is for whoever (person or AI chat) adds automatic backups to one of my apps. It describes what every app does the same way, so that all backups end up in one place and can be brought back the same way.
+This is for whoever (person or AI chat) adds automatic backups to an app. It describes what every app does the same way, so that all backups end up in one place and can be brought back the same way.
 
-My usual place is Let's Go Cloud, MediaMarkt's version of Jottacloud. Its app is installed and signed in on my PC. The same code also backs up to OneDrive, Google Drive, Dropbox, iCloud Drive, Nextcloud, or any folder, such as a USB stick. An app that others may use should offer all of them and turn none on by itself.
+The code backs up to Let's Go Cloud, MediaMarkt's version of Jottacloud, through the app that comes with it. That is the default. The same code also backs up to OneDrive, Google Drive, Dropbox, iCloud Drive, Nextcloud, or any folder, such as a USB stick. An app that others may use should offer all of them and turn none on by itself.
 
 ## In short
 
 - Every app backs itself up. There is no central service.
 - In Let's Go Cloud, backups go to **`Archive/Backups/<App name>/`**, for example `Archive/Backups/BanaNotes/`. In a folder they go to `Backups\<App name>\` inside it. Each app uses only its own folder.
-- No password and no encryption. That is my decision, so don't add either. An app for others has to say that its backups aren't encrypted.
+- No password and no encryption, on purpose: a backup can be opened without the app, and there is no password to lose. So don't add either. The app has to say that its backups aren't encrypted.
 - Use the ready-made code next to this file, and copy it into the app:
   - C#: `CloudBackup.cs` (one file, no packages, .NET 10)
   - Python: `cloud_backup.py` (one file, standard library only, Python 3.10 or newer)
@@ -17,14 +17,14 @@ My usual place is Let's Go Cloud, MediaMarkt's version of Jottacloud. Its app is
 
 ## Rules
 
-1. **Only touch `Backups/<App name>/`.** Other folders there belong to other apps, or to me. Never list, change or delete anything in them. The code refuses a folder that already holds something else.
-2. **Never delete a backup.** They are small, my storage is unlimited, and code that can't delete can't destroy a backup. If old backups ever have to go, ask me.
+1. **Only touch `Backups/<App name>/`.** Other folders there belong to other apps, or to the user. Never list, change or delete anything in them. The code refuses a folder that already holds something else.
+2. **Never delete a backup.** They are small, and code that can't delete can't destroy a backup. If old backups ever have to go, the user deletes them.
 3. **Never write a backup over the app's current data.** Bring it back into an empty folder, then let the app add it next to what is there, or swap it in only after keeping a copy of the current data.
 4. **Check that every backup arrived**, by comparing its MD5. "The command didn't fail" is not enough.
 5. **Say when it doesn't work.** Show the time of the last good backup, and warn by itself when it is more than 3 days old. A backup that stopped quietly is the worst case.
 6. **Don't get in the way.** Run it in the background, never while the user is in the middle of something, and never make closing the app wait for it.
-7. **No secrets in a backup**: no passwords, tokens or keys. If the app keeps some, leave them out and ask me.
-8. **Ask before the first upload of a new app**, and let me turn it on and off in the app.
+7. **No secrets in a backup**: no passwords, tokens or keys. If the app keeps some, leave them out and tell the user.
+8. **Ask the user before the first upload of a new app**, and let them turn it on and off in the app.
 
 ## Using the code
 
@@ -137,7 +137,7 @@ The Let's Go Cloud app has to be running. It starts with Windows.
 | List a folder | `jotta-cli ls "Archive/Backups/MyApp" --json` |
 | Download a file | `jotta-cli download -O "Archive/Backups/MyApp/file.zip"` (the content comes as output) |
 
-I tried these on my PC in December 2026, with version 26.12 of the app. They are worth knowing before writing anything of your own:
+These were tried in December 2026, with version 26.12 of the app. They are worth knowing before writing anything of your own:
 
 - **Capital letters count.** The folder is `Backups`. With `backups` it stops with an error.
 - With `archive`, the place starts *inside* Archive (`Backups/...`). With `ls` and `download` it starts with `Archive/`.
@@ -156,7 +156,7 @@ Jottacloud calls this tool a beta, so an update could change it. The check in ru
 ## Before saying it is done
 
 - [ ] Test with a pretend cloud (a folder) first. `ICloud` in the C# file is made for that, and `PretendCloud` in BanaNotes' `tests\BanaNotes.Tests\BackupTest.cs` can be copied.
-- [ ] Test once with the real cloud, in `Archive/Backups/<App name> test`, never in the app's real folder. Tell me before deleting that test folder.
+- [ ] Test once with the real cloud, in `Archive/Backups/<App name> test`, never in the app's real folder. Ask the user before deleting that test folder.
 - [ ] Bring a backup back and compare it byte for byte.
 - [ ] Try it offline, or with a pretend cloud that fails: the app keeps working and shows the problem.
 - [ ] Try it with an unchanged app: nothing is uploaded.
