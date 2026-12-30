@@ -41,6 +41,7 @@ public sealed partial class NoteCanvas
     private void SelectOnly(IEnumerable<Item> items) { _selection.Clear(); AddToSelection(items); }
     private void AddToSelection(IEnumerable<Item> items) { foreach (var i in items.ToList()) _selection.Add(i.Id); DrawOverlay(); SelectionChanged?.Invoke(); }
     private void Toggle(Item i) { if (!_selection.Remove(i.Id)) _selection.Add(i.Id); DrawOverlay(); SelectionChanged?.Invoke(); }
+    internal void SelectForTest(IEnumerable<Item> items) => SelectOnly(items);
     public void SelectAll() { if (_page == null) return; Tool = Tool.Select; SelectOnly(_page.Items); }
 
     /// <summary>The topmost item at a point.</summary>
@@ -211,8 +212,7 @@ public sealed partial class NoteCanvas
     // ---- overlay --------------------------------------------------------------------
 
     private static readonly Brush Accent = Frozen("#2F6FDE"), AccentSoft = Frozen("#1A2F6FDE"), Dim = Frozen("#80262A22"), FoundBrush = Frozen("#80FFC400");
-    private static Pen DashPen() { var p = new Pen(Accent, 1.4) { DashStyle = new DashStyle([4, 3], 0) }; p.Freeze(); return p; }
-    private static readonly Pen Dash = DashPen(), Solid = FrozenPen(Accent, 1.4);
+    private static readonly Pen Solid = FrozenPen(Accent, 1.4);
     private static readonly Brush TextBrush = Frozen("#592F6FDE");
     private static Pen FrozenPen(Brush b, double w) { var p = new Pen(b, w); p.Freeze(); return p; }
 
@@ -223,18 +223,19 @@ public sealed partial class NoteCanvas
         if (_found != null) foreach (var r in _found) dc.DrawRoundedRectangle(FoundBrush, null, ToView(r), 2, 2);
         if (_crop != null) { DrawCrop(dc); return; }
 
-        var area = _library.Settings.Area;
+        var area = _library.Settings.Area; var back = Item.ParseColor(_page?.Paper.Color ?? "#FFFFFF");
         if (_gesture == Gesture.Lasso && _lassoPoints.Count > 1)
         {
             var g = new StreamGeometry();
             using (var c = g.Open()) { c.BeginFigure(_lassoPoints[0], true, true); c.PolyLineTo(_lassoPoints.Skip(1).ToList(), true, true); }
-            dc.DrawGeometry(area.Fill(), area.Line(true), g);
+            area.Draw(dc, g, back);
         }
-        if (_gesture == Gesture.CopyArea && (_lastView - _startView).Length > 5) dc.DrawRectangle(AccentSoft, Dash, new Rect(_startView, _lastView));
+        if (_gesture == Gesture.CopyArea && (_lastView - _startView).Length > 5) area.Draw(dc, new Rect(_startView, _lastView), back);
         if (_gesture == Gesture.Marquee && (_lastView - _startView).Length > 5)
         {
-            dc.DrawRectangle(area.Fill(), area.Line(), new Rect(_startView, _lastView));
-            foreach (var i in _marquee) dc.DrawRectangle(area.Mark(), area.Line(), ToView(i.Bounds));
+            area.Draw(dc, new Rect(_startView, _lastView), back);
+            double round = area.CornersNow == AreaCorners.Round ? 4 : 0;
+            foreach (var i in _marquee) dc.DrawRoundedRectangle(area.Mark(), area.Line(), ToView(i.Bounds), round, round);
         }
         if (_gesture == Gesture.Space)
         {
@@ -242,14 +243,43 @@ public sealed partial class NoteCanvas
             dc.DrawRectangle(AccentSoft, null, new Rect(new Point(0, y0), new Point(ActualWidth, y1)));
             dc.DrawLine(Solid, new Point(0, y1), new Point(ActualWidth, y1));
         }
+        DrawGlow(area, back);
         if (_selection.Count == 0) return;
         var b = SelectionBounds;
         if (_gesture == Gesture.TextWidth && Selected is [TextItem t] && _factor >= 40) b = (t with { W = _factor }).Bounds;
         if (_preview != null) b = _preview.TransformBounds(b);
         var v = Padded(ToView(b));
-        dc.DrawRectangle(null, Dash, v);
+        area.DrawFrame(dc, v, back);
         if (_gesture is Gesture.Move or Gesture.TextWidth) return;
-        foreach (var h in Handles(v)) dc.DrawEllipse(Brushes.White, Solid, h, 5, 5);
+        foreach (var h in Handles(v)) area.DrawGrip(dc, h);
+    }
+
+    private List<Item> _glowing = [];
+    private Color _glowColor;
+    /// <summary>With more than this selected, the frame has to do: every edge costs time while scrolling.</summary>
+    private const int MostGlowing = 1500;
+    /// <summary>Lies behind the ink and moves along with it, so it is only drawn again when something else is selected.</summary>
+    private void DrawGlow(AreaLook look, Color paper)
+    {
+        var now = look.GlowNow && _selection.Count is > 0 and <= MostGlowing ? Selected.Where(i => i is StrokeItem or ShapeItem).ToList() : [];
+        _glow.Transform = _preview;
+        var color = look.GlowOn(paper);
+        if (now.Count == _glowing.Count && (now.Count == 0 || color == _glowColor && now.Zip(_glowing).All(x => ReferenceEquals(x.First, x.Second)))) return;
+        (_glowing, _glowColor) = (now, color); const double more = 6;
+        var brush = new SolidColorBrush(color); brush.Freeze(); _glow.Children.Clear(); foreach (var key in _bands.Keys.Where(k => k.Item1 == _glow).ToList()) _bands.Remove(key);
+        foreach (var i in now)
+        {
+            var v = new Layer(); BandFor(_glow, i).Children.Add(v); using var dc = v.RenderOpen();
+            if (i is StrokeItem s)
+            {
+                var a = s.Ink.DrawingAttributes.Clone(); a.Color = color; a.Width += more; a.Height += more;
+                // Pressure would make the edge thin where the ink is thin.
+                if (!a.IgnorePressure) { double most = 0; for (int k = 2; k < s.Points.Length; k += 3) most = Math.Max(most, s.Points[k]); a.IgnorePressure = true; a.Width = a.Height = s.Width * (0.25 + 1.5 * most) + more; }
+                s.Ink.Draw(dc, a);
+            }
+            else if (i is ShapeItem h) { var p = h.Pen.Clone(); p.Brush = brush; p.Thickness += more; p.Freeze(); dc.DrawGeometry(null, p, h.Outline); }
+        }
+        if (now.Count > 0) UpdateBands();
     }
 
     // ---- crop ------------------------------------------------------------------------

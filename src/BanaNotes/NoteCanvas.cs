@@ -28,7 +28,7 @@ public sealed partial class NoteCanvas : FrameworkElement
     public const double MinZoom = 0.2, MaxZoom = 6;
 
     private readonly Layer _paper = new(), _live = new(), _overlay = new(), _cursor = new();
-    private readonly ContainerVisual _world = new(), _mediaLayer = new(), _highlightLayer = new(), _inkLayer = new();
+    private readonly ContainerVisual _world = new(), _mediaLayer = new(), _glow = new(), _highlightLayer = new(), _inkLayer = new();
     private readonly Canvas _ui = new();
     private readonly MatrixTransform _camera = new();
     private readonly Visual[] _children;
@@ -50,7 +50,7 @@ public sealed partial class NoteCanvas : FrameworkElement
     {
         Focusable = true; FocusVisualStyle = null; ClipToBounds = true; AllowDrop = true;
         _ui.RenderTransform = _camera; _world.Transform = _camera;
-        foreach (var l in new[] { _mediaLayer, _highlightLayer, _inkLayer }) _world.Children.Add(l);
+        foreach (var l in new Visual[] { _mediaLayer, _glow, _highlightLayer, _inkLayer }) _world.Children.Add(l);
         _world.Children.Add(_live);
         _children = [_paper, _world, _ui, _overlay, _cursor];
         foreach (var c in _children) AddVisualChild(c);
@@ -133,7 +133,11 @@ public sealed partial class NoteCanvas : FrameworkElement
     {
         int layer = PdfExport.Layer(i);
         if (layer == 0) return _mediaLayer;
-        var parent = layer == 1 ? _highlightLayer : _inkLayer;
+        return BandFor(layer == 1 ? _highlightLayer : _inkLayer, i);
+    }
+
+    private Band BandFor(ContainerVisual parent, Item i)
+    {
         int row = (int)Math.Floor(Center(i.Bounds).Y / BandHeight);
         if (_bands.TryGetValue((parent, row), out var band)) return band;
         band = new Band { Row = row };
@@ -284,7 +288,7 @@ public sealed partial class NoteCanvas : FrameworkElement
         _shift = new(Snap(-_x * _zoom), Snap(-_y * _zoom));
         _camera.Matrix = new Matrix(_zoom, 0, 0, _zoom, _shift.X, _shift.Y);
         _pickShot = null;
-        DrawPaper(); DrawOverlay();
+        WetMoved(); DrawPaper(); DrawOverlay();
         if (!_mediaTimer.IsEnabled) _mediaTimer.Start();
         ViewChanged?.Invoke();
     }

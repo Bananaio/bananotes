@@ -25,6 +25,7 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 
 | | |
 |---|---|
+| Writing | While you write, the ink goes straight to the screen and stays at the tip of the pen. If it flickers on your PC, choose **Normal** under Pen settings |
 | Pens | Four pens and two highlighters. Click the one in use again for colour, thickness and pressure. A quick tap makes a clean dot |
 | Sizes | Pens, eraser and paper are in millimetres, text in points. Type a number, or step with − and +, the arrow keys or the wheel |
 | Colours | Ready-made colours for pens, text, the page and its lines. **Pick from the page** takes a colour from your notes, a PDF or a picture |
@@ -38,15 +39,17 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 | Menus | **File** for new things, export, print, backup and the bin. **Draw** for pens and selecting, **Insert** for PDFs and pictures, **View** for appearance, paper and fullscreen |
 | Appearance | Light, dark or black, a highlight colour, and large, medium or small spacing. Small leaves the most room for the page. Notebooks in two columns, one column, or hidden until needed |
 | Pen style | On **View**: full colour, outline, dots or classic pens in the toolbar, with five rims and three sizes |
-| Selection area | On **View**, under Pointer: its look (like OneNote, or blue), colour and transparency, and whether the frame and the lasso select what they touch, what is half inside or only what is completely inside |
+| Undo and redo | The first two tools on Draw and in fullscreen, or Ctrl+Z and Ctrl+Y |
+| Selection area | On **View**, under Pointer: eight ready-made looks, one of them like OneNote, or your own mix of colour, transparency, texture, rim, corners and a glow around selected ink. Also whether the frame and the lasso select what they touch, what is half inside or only what is completely inside |
 | Pointer | On **View**: the shape that follows the pen or mouse, separately for drawing and selecting, with size, colour and five rims. The size can follow the pen. It disappears while the pen writes, unless you choose otherwise. Without a rim it still keeps a hair-thin edge where it would be hard to see |
-| Fullscreen | F11. The bar at the top shows your pens and the eraser. The three dots switch it to all tools or to nothing, and add more to it. Right-click anything on it to move or remove it |
+| Toolbars | Hold a tool, a pen or a tab for a moment and drag it to its new place. Esc puts it back. Right-click a bar to add and remove things, and for **Toolbar settings**, where moving can be locked |
+| Fullscreen | F11. The bar at the top shows undo, redo, your pens and the eraser. The three dots switch it to all tools or to nothing, and add more to it. It can be arranged like the other bars |
 | Pens | The plus next to the pens adds one. Right-click a pen to change, duplicate, move or remove it. Removed pens can be brought back |
 | Pages inside pages | Drag a page to the right, or drop it on another page, to put it inside. There are three positions. The small arrow hides and shows the pages inside, and moving or deleting a page takes them along |
 | Several pages | Ctrl or Shift and click, or draw a frame from an empty spot in the list. Then drag them, also onto another section, or right-click |
-| My tools (beta) | A toolbar of your own. Add pens and tools with the plus or a right-click, arrange them, and rename the tab |
+| My tools (beta) | A toolbar of your own. Add pens and tools with the plus or a right-click, and rename the tab |
 | Colours and sizes | Every colour panel starts with the last 10 colours you used, separately for ink and for pages. Unusual sizes are remembered too |
-| Moving around | Scrolling and zooming glide. On a touchpad, two fingers move the page in every direction and pinching zooms |
+| Moving around | Scrolling and zooming glide. On a touchpad, two fingers move the page in every direction, also diagonally, and pinching zooms |
 | Export | A page, a section or a whole notebook as A4 PDF, long PDF or OneNote file. A single page also as a picture. A4 can be portrait, landscape, or automatic, which picks for each page: landscape for slides and wide notes. In landscape, slides fill a sheet each |
 | Import | Pages from OneNote, see below |
 | Print | With a preview, from File or with Ctrl+P. Portrait, landscape or automatic, like Export |
@@ -107,7 +110,7 @@ This builds, runs the checks and writes `dist\BanaNotes`. To test the real windo
 .\tests\BanaNotes.Tests\bin\Release\net10.0-windows\BanaNotes.Tests.exe --ui C:\temp\shots --library C:\temp\testnotes
 ```
 
-`--pages` instead of `--ui` tests the list of pages with the mouse. To test every colour, spacing and layout without touching the pointer, use `--looks` instead of `--ui`. With OneNote installed, `--onenote` added to that also tests export and import through the window, and `--onwrite C:\temp\one` tests a round trip in detail.
+`--pages` instead of `--ui` tests the list of pages with the mouse, and `--bars` the toolbars, scrolling and selections. To test every colour, spacing and layout without touching the pointer, use `--looks` instead of `--ui`. With OneNote installed, `--onenote` added to that also tests export and import through the window, and `--onwrite C:\temp\one` tests a round trip in detail.
 
 | File | |
 |---|---|
@@ -115,7 +118,9 @@ This builds, runs the checks and writes `dist\BanaNotes`. To test the real windo
 | `NoteCanvas*.cs` | The page: drawing and zoom, tools, editing |
 | `MainWindow*.cs`, `Look.cs` | The window: menus and layout, the File page, colours and spacing |
 | `PageTree.cs`, `MainWindow.Pages.cs` | Pages inside pages, and choosing and dragging in the list |
-| `MainWindow.Bars.cs` | Pens on the toolbar, the own toolbar and the bar in fullscreen |
+| `MainWindow.Bars.cs`, `MainWindow.Arrange.cs` | What is on the toolbars, and moving it around |
+| `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written, straight to the screen |
+| `SelectArea.cs` | How the selection area looks and what it takes |
 | `NoteCanvas.Motion.cs` | Fluid scrolling and zooming |
 | `Panels.cs` | Number boxes and ready-made colours |
 | `Library.cs`, `PageDoc.cs`, `Models.cs` | Files, search, undo, and what a page holds |

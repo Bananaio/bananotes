@@ -6,11 +6,12 @@ using System.Windows.Media.Imaging;
 using BanaNotes;
 
 // Plain checks without a test framework, so building and testing need no downloads.
-if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--pages")) || args.Contains("--perf"))
+if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--pages") || args.Contains("--bars")) || args.Contains("--perf") || args.Contains("--lag"))
 {
     int code = 1; var ui = new Thread(() => code = UiTest.Run(args, MiniPdf)); ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
     return code;
 }
+if (args is ["--lagat", var lagTitle, var lagX, var lagY, var lagWide, var lagSpeed]) return LagTest.Other(lagTitle, int.Parse(lagX), int.Parse(lagY), int.Parse(lagWide), double.Parse(lagSpeed));
 if (args is ["--onread", var section, var folder])
 {
     int code = 1; var on = new Thread(() => code = OneNoteTest.Compare(section, folder)); on.SetApartmentState(ApartmentState.STA); on.Start(); on.Join();
@@ -373,7 +374,39 @@ Test("page file keeps every value", () =>
         Check(Which(Take.Touched, false) == "abcefgq", "frame, touched: " + Which(Take.Touched, false)); Check(Which(Take.Half, false) == "abefq", "frame, half: " + Which(Take.Half, false)); Check(Which(Take.Whole, false) == "aeq", "frame, whole: " + Which(Take.Whole, false));
         Check(Which(Take.Touched, true) == "abcefgq", "lasso, touched: " + Which(Take.Touched, true)); Check(Which(Take.Half, true) == "abefq", "lasso, half: " + Which(Take.Half, true)); Check(Which(Take.Whole, true) == "aeq", "lasso, whole: " + Which(Take.Whole, true));
         // The veil of OneNote, measured on its page: white becomes 247 and the line is 147
-        var fill = (SolidColorBrush)usual.Fill(); double white = 255 * (1 - fill.Opacity) + fill.Color.R * fill.Opacity; Check(Near(white, 247, 1.2) && usual.LineColor() == Color.FromRgb(147, 147, 147), $"looks like OneNote ({white:0.0})");
+        var fill = (SolidColorBrush)usual.Veil(); double white = 255 * (1 - fill.Opacity) + fill.Color.R * fill.Opacity; Check(Near(white, 247, 1.2) && usual.LineColor() == Color.FromRgb(147, 147, 147), $"looks like OneNote ({white:0.0})");
+    });
+
+    Test("looks of the selection area", () =>
+    {
+        // Everything has to be seen on white and on dark, in every combination, and a small area must not break anything
+        int unseen = 0, all = 0; foreach (var paper in new[] { Colors.White, Color.FromRgb(27, 42, 65) }) foreach (var fill in Enum.GetValues<AreaFill>()) foreach (var rim in Enum.GetValues<AreaRim>()) foreach (var corners in Enum.GetValues<AreaCorners>())
+        {
+            var look = new AreaLook { Style = AreaStyle.Blue, Fill = fill, Rim = rim, Corners = corners }; var v = new DrawingVisual(); using (var dc = v.RenderOpen()) { dc.DrawRectangle(new SolidColorBrush(paper), null, new System.Windows.Rect(0, 0, 80, 60)); look.Draw(dc, new System.Windows.Rect(8, 8, 64, 44), paper); look.Draw(dc, new System.Windows.Rect(2, 2, 0, 0), paper); look.Draw(dc, new System.Windows.Rect(74, 2, 3, 0), paper); }
+            var b = new RenderTargetBitmap(80, 60, 96, 96, PixelFormats.Pbgra32); b.Render(v); var px = new byte[80 * 60 * 4]; b.CopyPixels(px, 320, 0); int seen = 0; for (int i = 0; i < px.Length; i += 4) if (Math.Abs(px[i] - paper.B) + Math.Abs(px[i + 1] - paper.G) + Math.Abs(px[i + 2] - paper.R) > 20) seen++;
+            all++; if (seen < 60) { unseen++; Console.WriteLine($"{fill} {rim} {corners}: {seen}"); }
+        }
+        Check(unseen == 0, $"every look can be seen ({unseen} of {all} can't)"); Check(AreaLook.Styles.Length == Enum.GetValues<AreaStyle>().Length, "every look has its values");
+        var kept = JsonSerializer.Deserialize<AreaLook>(JsonSerializer.Serialize(new AreaLook { Style = AreaStyle.Lilac, Fill = AreaFill.Checks, Glow = false }, Library.Json), Library.Json)!; Check(kept is { Style: AreaStyle.Lilac, Fill: AreaFill.Checks, Glow: false, Rim: null } && kept.RimNow == AreaRim.Double, "and is kept");
+    });
+
+    Test("toolbars of older versions", () =>
+    {
+        var root = Path.Combine(dir, "old-bars"); Directory.CreateDirectory(root); var file = Path.Combine(root, "settings.json"); File.WriteAllText(file, """{ "FullBar": ["pens", "lasso", "eraser"], "MyBar": ["pdf"], "Area": { "Style": "Blue", "Color": "#2E7D46" } }""");
+        var l = new Library(root); Check(string.Join(" ", l.Settings.FullBar) == "undo redo | pens lasso eraser" && l.Settings.MyBar is ["pdf"] && l.Settings.DrawBar[0] == "undo" && l.Settings.MoveTools, "undo and redo are added in fullscreen"); Check(l.Settings.Area is { Style: AreaStyle.Blue, Color: "#2E7D46", Fill: null }, "and the area stays as it was");
+        l.Settings.FullBar.RemoveAll(k => k is "undo" or "redo"); l.SaveSettings(); Check(!new Library(root).Settings.FullBar.Contains("undo"), "once: removed, they stay away");
+    });
+
+    Test("scrolling and guessing", () =>
+    {
+        Check(NoteCanvas.Share(1, 24) == 0 && NoteCanvas.Share(10, 10) == 1 && NoteCanvas.Share(20, 10) == 1 && NoteCanvas.Share(6, 16) == 1, "only a movement that is almost straight is made straight"); Check(Enumerable.Range(0, 100).All(i => NoteCanvas.Share(i + 1, 100) >= NoteCanvas.Share(i, 100) && NoteCanvas.Share(i + 1, 100) - NoteCanvas.Share(i, 100) < 0.13), "without a sudden step");
+        // Handwriting: loops of about 6 mm, two a second, 200 messages a second. The guess has to be better than no guess, and never far off.
+        var g = new InkGuess(); System.Windows.Point Pen(double ms) { double t = ms / 1000; return new(60 * t + 14 * Math.Sin(t * 4 * Math.PI), 100 - 12 * Math.Cos(t * 4 * Math.PI)); } double with = 0, without = 0, worst = 0; int n = 0; var shake = new Random(3);
+        for (double ms = 0; ms < 3000; ms += 5) { var p = Pen(ms); g.Add(ms, new(p.X + shake.NextDouble() * 0.2 - 0.1, p.Y + shake.NextDouble() * 0.2 - 0.1)); if (ms < 100) continue; var real = Pen(ms + 15); double miss = (g.Ahead(15) - real).Length; with += miss; without += (Pen(ms) - real).Length; worst = Math.Max(worst, miss); n++; }
+        Check(with < without * 0.4 && worst < 2, $"the guess follows handwriting (off by {with / n:0.00}, {without / n:0.00} without it, {worst:0.00} at worst)");
+        g.Rest(); Check((g.Ahead(20) - Pen(2995)).Length < 0.3, "a pen that rests isn't pushed on"); g.Reset(); g.Add(0, new(5, 5)); g.Add(5, new(9, 5)); Check(g.Ahead(20) == new System.Windows.Point(9, 5), "two points say too little");
+        // A sharp corner: the ink must not shoot past it
+        g.Reset(); double past = 0; for (int i = 0; i <= 40; i++) { g.Add(i * 5, i <= 20 ? new(i * 5, 0) : new(100, (i - 20) * 5)); past = Math.Max(past, g.Ahead(10).X - 100); } Check(past < 11, $"a sharp corner stays one ({past:0.0})");
     });
 
     Test("damaged and unusual files", () =>

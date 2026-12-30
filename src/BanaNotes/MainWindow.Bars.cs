@@ -8,7 +8,7 @@ using System.Windows.Threading;
 namespace BanaNotes;
 
 /// <summary>
-/// Pens on the toolbar, and the two bars people arrange themselves: their own tab and the bar in fullscreen.
+/// The bars with pens and tools: Draw, Insert, View, the own tab and the one in fullscreen. People can arrange all of them (see MainWindow.Arrange.cs).
 /// A bar is a list of names: "pens" for all saved pens, "pen:ID" for one, "|" for a line, otherwise a tool from <see cref="Tools"/>.
 /// </summary>
 public partial class MainWindow
@@ -65,71 +65,136 @@ public partial class MainWindow
         Settings.Pen = Settings.Pens.IndexOf(p); Canvas.Tool = Tool.Pen;
     }
 
-    private IEnumerable<PenButtonControl> PenButtons => new Panel[] { Pens, MyTools, FullStrip }.SelectMany(b => b.Children.OfType<PenButtonControl>());
-    private IEnumerable<(IconButton button, Entry entry)> OwnButtons => new Panel[] { MyTools, FullStrip }.SelectMany(b => b.Children.OfType<IconButton>())
-        .Where(b => b.Tag is Entry).Select(b => (b, (Entry)b.Tag));
+    private IEnumerable<PenButtonControl> PenButtons => AllBars.SelectMany(b => b.Panel.Children.OfType<PenButtonControl>());
+    private IEnumerable<(IconButton button, Entry entry)> ToolButtons => AllBars.SelectMany(b => b.Panel.Children.OfType<IconButton>()).Where(b => b.Tag is Entry).Select(b => (b, (Entry)b.Tag));
+    /// <summary>The button of a tool, preferably one that can be seen.</summary>
+    internal IconButton? ButtonOf(string key) => ToolButtons.Where(b => b.entry.Key == key).Select(b => b.button).OrderByDescending(b => b.IsVisible).FirstOrDefault();
+    /// <summary>The pens on Draw and the plus behind them.</summary>
+    internal List<FrameworkElement> PensOnDraw => DrawTools.Children.OfType<FrameworkElement>().Where(b => b is PenButtonControl || b == _addPen).ToList();
 
     private static string Named(PenPreset p) => $"{(p.Highlighter ? "Highlighter" : "Pen")}, {Presets.Name(p.Color).ToLowerInvariant()}, {p.Width / Units.Mm:0.##} mm";
 
     private PenButtonControl MakePen(PenPreset p)
     {
-        var b = new PenButtonControl { Tag = p, InkBrush = NoteCanvas.Frozen(p.Color), Highlighter = p.Highlighter, ToolTip = "Click again for colour and thickness, right-click for more" };
-        System.Windows.Automation.AutomationProperties.SetName(b, Named(p));
+        var b = new PenButtonControl { Tag = p, ToolTip = "Click again for colour and thickness, right-click for more" };
         b.Click += (_, _) => { bool again = CurrentPen == p; PickPen(p); if (again) PenOptions(p, b); };
         return b;
     }
 
+    private static void Dress(PenButtonControl b, PenPreset p) { b.InkBrush = NoteCanvas.Frozen(p.Color); b.Highlighter = p.Highlighter; System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); }
+
     // ---- building the bars ---------------------------------------------------------------------
 
-    /// <summary>Shows the pens and both own bars again after something was added, moved or removed.</summary>
+    private sealed record Bar(string Name, Panel Panel, List<string> Keys, bool Words)
+    { public List<string> Usual() { var s = new Settings(); return Name switch { "Draw" => s.DrawBar, "Insert" => s.InsertBar, "View" => s.ViewBar, "Fullscreen" => s.FullBar, _ => [] }; } }
+    private Bar[] AllBars => _allBars ??= [new("Draw", DrawTools, Settings.DrawBar, true), new("Insert", InsertTools, Settings.InsertBar, true), new("View", ViewTools, Settings.ViewBar, true), new("My", MyTools, Settings.MyBar, true), new("Fullscreen", FullStrip, Settings.FullBar, false)];
+    private Bar[]? _allBars;
+    /// <summary>The bar that can be seen now.</summary>
+    private Bar BarNow => _full && Settings.FullTop == FullTop.Pens ? AllBars[4] : AllBars.First(b => b.Panel.Visibility == Visibility.Visible);
+    private Bar DrawBar => AllBars[0];
+    private bool IsMine(Bar b) => b.Keys == Settings.MyBar;
+
+    internal void RebuildBarsForTest() => BuildBars();
+
+    /// <summary>What each button on a bar stands for. The plus is not in here.</summary>
+    private readonly Dictionary<FrameworkElement, string> _keys = [];
+    // Buttons are kept, so an open panel stays next to its button when a bar changes.
+    private readonly Dictionary<(string bar, string key), FrameworkElement> _made = [];
+    private IconButton? _addPen, _addMine;
+    private List<FrameworkElement> Movable(Panel p) => p.Children.OfType<FrameworkElement>().Where(_keys.ContainsKey).ToList();
+
+    /// <summary>Shows the pens and tools on all bars again after something was added, moved or removed.</summary>
     private void BuildBars()
     {
-        Pens.Children.Clear();
-        foreach (var p in DrawPens)
-        {
-            var b = MakePen(p); Pens.Children.Add(b);
-            b.ContextMenuOpening += (_, e) => { e.Handled = true; DrawPenMenu(p); };
-        }
-        var add = new IconButton { Icon = "plus", ToolTip = "Add a pen or highlighter", VerticalAlignment = VerticalAlignment.Center };
-        add.SetResourceReference(MinWidthProperty, "ControlSmall"); add.SetResourceReference(HeightProperty, "ControlSmall");
-        add.Click += (_, _) => ShowMenu(NewPenItems());
-        Pens.Children.Add(add);
-        BuildBar(MyTools, Settings.MyBar); BuildBar(FullStrip, Settings.FullBar);
-        FitToWidth(); ShowTool(); ShowUndo();
+        Settle();
+        foreach (var bar in AllBars) BuildBar(bar);
+        FitToWidth(); ShowTool(); ShowUndo(); ShowCorner();
     }
 
-    private void BuildBar(Panel panel, List<string> bar)
+    private void BuildBar(Bar bar)
     {
-        panel.Children.Clear();
-        void Put(FrameworkElement b, string key) { b.ContextMenuOpening += (_, e) => { e.Handled = true; EntryMenu(bar, key, b); }; panel.Children.Add(b); }
-        foreach (var key in bar)
+        foreach (var old in Movable(bar.Panel)) if (_keys[old] == "|") _keys.Remove(old);
+        bar.Panel.Children.Clear();
+        void Put(string key, Func<FrameworkElement> make)
         {
-            if (key == "pens") foreach (var p in DrawPens) Put(MakePen(p), PenKey(p));
-            else if (PenOf(key) is { } pen) Put(MakePen(pen), key);
-            else if (key == "|")
+            if (key == "|" || !_made.TryGetValue((bar.Name, key), out var b))
+            {
+                b = make(); if (key != "|") _made[(bar.Name, key)] = b;
+                b.ContextMenuOpening += (_, e) => { e.Handled = true; EntryMenu(bar, b); };
+            }
+            if (bar.Panel.Children.Contains(b)) return;
+            _keys[b] = key; bar.Panel.Children.Add(b);
+        }
+        void PutPen(PenPreset p) { Put(PenKey(p), () => MakePen(p)); Dress((PenButtonControl)_made[(bar.Name, PenKey(p))], p); }
+        foreach (var key in bar.Keys)
+        {
+            if (key == "pens") foreach (var p in DrawPens) PutPen(p);
+            else if (PenOf(key) is { } pen) PutPen(pen);
+            else if (key == "|") Put(key, () =>
             {
                 var line = new Border { Width = 1 }; line.SetResourceReference(Border.BackgroundProperty, "Line"); line.SetResourceReference(HeightProperty, "Glyph");
-                var around = new Border { Background = Brushes.Transparent, Child = line }; around.SetResourceReference(Border.PaddingProperty, "Divider"); Put(around, key);
-            }
-            else if (Entries.TryGetValue(key, out var entry))
+                var around = new Border { Background = Brushes.Transparent, Child = line }; around.SetResourceReference(Border.PaddingProperty, "Divider"); return around;
+            });
+            else if (Entries.TryGetValue(key, out var entry)) Put(key, () =>
             {
                 var b = new IconButton { Icon = entry.Icon, ToolTip = entry.Tip, Tag = entry }; System.Windows.Automation.AutomationProperties.SetName(b, entry.Name);
-                b.Click += (_, _) => entry.Run(b); Put(b, key);
-            }
+                b.Click += (_, _) => entry.Run(b); return b;
+            });
         }
-        if (bar != Settings.MyBar) return;
-        var add = new IconButton { Icon = "plus", Label = bar.Count == 0 ? "Add your first pen or tool" : "", ToolTip = "Add something to this toolbar. Right-click anything here to move or remove it" };
-        add.Click += (_, _) => ShowMenu(AddItems(bar)); panel.Children.Add(add);
+        if (bar == DrawBar)
+        {
+            if (_addPen == null)
+            {
+                _addPen = new IconButton { Icon = "plus", ToolTip = "Add a pen or highlighter", VerticalAlignment = VerticalAlignment.Center };
+                _addPen.SetResourceReference(MinWidthProperty, "ControlSmall"); _addPen.SetResourceReference(HeightProperty, "ControlSmall");
+                _addPen.Click += (_, _) => ShowMenu(NewPenItems());
+            }
+            var last = bar.Panel.Children.OfType<PenButtonControl>().LastOrDefault();
+            bar.Panel.Children.Insert(last == null ? bar.Panel.Children.Count : bar.Panel.Children.IndexOf(last) + 1, _addPen);
+        }
+        else if (IsMine(bar))
+        {
+            if (_addMine == null) { _addMine = new IconButton { Icon = "plus", ToolTip = "Add something to this toolbar. Right-click anything here to move or remove it" }; _addMine.Click += (_, _) => ShowMenu(AddItems(bar)); }
+            _addMine.Label = bar.Keys.Count == 0 ? "Add your first pen or tool" : ""; bar.Panel.Children.Add(_addMine);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the Draw bar and the list of pens in step: every pen of Draw is on it once, and the pens are in the order they have there.
+    /// Pens that stand side by side are written as "pens".
+    /// </summary>
+    private void Settle()
+    {
+        var bar = Settings.DrawBar; ExpandAll(bar);
+        bar.RemoveAll(k => PenOf(k) is { OnlyMine: true }); var kept = bar.Where((k, i) => k == "|" || bar.IndexOf(k) == i).ToList(); bar.Clear(); bar.AddRange(kept);
+        foreach (var p in DrawPens.Where(p => !bar.Contains(PenKey(p))).ToList())
+        {
+            // Behind the pen that is before it in the list, which is where a copy belongs.
+            var near = DrawPens.TakeWhile(x => x != p).Reverse().FirstOrDefault(x => bar.Contains(PenKey(x))); int ahead = bar.FindIndex(k => PenOf(k) != null);
+            bar.Insert(near != null ? bar.IndexOf(PenKey(near)) + 1 : ahead >= 0 ? ahead : bar.Count, PenKey(p));
+        }
+        var order = bar.Select(PenOf).OfType<PenPreset>().ToList();
+        if (!order.SequenceEqual(DrawPens)) Keep(() => { var next = new Queue<PenPreset>(order); for (int i = 0; i < Settings.Pens.Count; i++) if (!Settings.Pens[i].OnlyMine) Settings.Pens[i] = next.Dequeue(); });
+        int first = bar.FindIndex(k => PenOf(k) != null);
+        if (first >= 0 && bar.Skip(first).Take(order.Count).All(k => PenOf(k) != null)) { bar.RemoveRange(first, order.Count); bar.Insert(first, "pens"); }
+    }
+
+    /// <summary>Undo and redo are always within reach: in the corner while the bar that shows doesn't have them.</summary>
+    private void ShowCorner()
+    {
+        var keys = BarNow.Keys; UndoButton.Visibility = keys.Contains("undo") ? Visibility.Collapsed : Visibility.Visible; RedoButton.Visibility = keys.Contains("redo") ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static string PenKey(PenPreset p) => "pen:" + p.Id.ToString("N");
     private PenPreset? PenOf(string key) => key.StartsWith("pen:") ? Settings.Pens.Find(p => PenKey(p) == key) : null;
 
+    /// <summary>A right-click next to the buttons.</summary>
     private void Bar_Menu(object sender, ContextMenuEventArgs e)
     {
         if (e.Handled) return;
-        e.Handled = true; ShowMenu(AddItems(sender == MyTools ? Settings.MyBar : Settings.FullBar));
+        e.Handled = true; ShowMenu([.. AddItems(BarNow), new Separator(), SettingsItem(BarNow.Panel)]);
     }
+    private MenuItem SettingsItem(UIElement near) => Pick("Toolbar settings…", () => ToolbarOptions(near), Sign("settings"));
 
     private void Changed() { BuildBars(); SaveList(); }
 
@@ -158,16 +223,6 @@ public partial class MainWindow
         _menu.IsOpen = true;
     }
 
-    private void DrawPenMenu(PenPreset p)
-    {
-        var all = DrawPens; int at = all.IndexOf(p);
-        ShowMenu([
-            Pick("Colour and thickness…", () => OpenPen(p, Pens), Sign("palette")),
-            Pick("Move left", () => Swap(p, all[at - 1]), Sign("back"), at > 0), Pick("Move right", () => Swap(p, all[at + 1]), null, at < all.Count - 1),
-            Pick("Duplicate", () => Duplicate(p, null), Sign("duplicate")), Pick("Remove from the toolbar", () => RemovePen(p), Sign("trash"), Settings.Pens.Count > 1),
-            new Separator(), .. NewPenItems()]);
-    }
-
     private IEnumerable<object> NewPenItems()
     {
         yield return Pick("New pen", () => NewPen(false, null), Sign("plus")); yield return Pick("New highlighter", () => NewPen(true, null), Sign("plus"));
@@ -175,37 +230,49 @@ public partial class MainWindow
             yield return Pick("Bring back a removed pen", null, Sign("undo"), true, Settings.OldPens.Select(p => (object)Pick(Named(p), () => { Settings.OldPens.Remove(p); AddPen(p, null); }, Swatch(p))));
     }
 
-    /// <summary>Everything that can be added to an own bar.</summary>
-    private IEnumerable<object> AddItems(List<string> bar, int after = -1)
+    /// <summary>Everything that can be added to a bar.</summary>
+    private IEnumerable<object> AddItems(Bar bar, int after = -1)
     {
-        void Add(string key) { bar.Insert(After(bar, after), key); Changed(); }
-        bool all = bar.Contains("pens");
-        yield return Pick("New pen", () => NewPen(false, bar, after), Sign("plus")); yield return Pick("New highlighter", () => NewPen(true, bar, after), Sign("plus"));
-        var free = Settings.Pens.Where(p => !bar.Contains(PenKey(p)) && !(all && !p.OnlyMine)).ToList();
-        yield return Pick("Saved pen", null, null, free.Count > 0 || !all, [
-            .. all ? [] : new object[] { Pick("All pens from Draw", () => { bar.RemoveAll(k => PenOf(k) is { OnlyMine: false }); Add("pens"); }), new Separator() },
-            .. free.Select(p => Pick(Named(p), () => Add(PenKey(p)), Swatch(p)))]);
+        var keys = bar.Keys;
+        void Add(string key) { keys.Insert(After(keys, after), key); Changed(); }
+        if (bar == DrawBar) foreach (var i in NewPenItems()) yield return i;
+        else
+        {
+            bool all = keys.Contains("pens");
+            yield return Pick("New pen", () => NewPen(false, bar, after), Sign("plus")); yield return Pick("New highlighter", () => NewPen(true, bar, after), Sign("plus"));
+            var free = Settings.Pens.Where(p => !keys.Contains(PenKey(p)) && !(all && !p.OnlyMine)).ToList();
+            yield return Pick("Saved pen", null, null, free.Count > 0 || !all, [
+                .. all ? [] : new object[] { Pick("All pens from Draw", () => { keys.RemoveAll(k => PenOf(k) is { OnlyMine: false }); Add("pens"); }), new Separator() },
+                .. free.Select(p => Pick(Named(p), () => Add(PenKey(p)), Swatch(p)))]);
+        }
         yield return new Separator();
         foreach (var g in Entries.Values.GroupBy(e => e.Group))
-            yield return Pick(g.Key, null, null, true, g.Select(e => (object)Pick(e.Name, () => Add(e.Key), Sign(e.Icon), !bar.Contains(e.Key))));
+            yield return Pick(g.Key, null, null, true, g.Select(e => (object)Pick(e.Name, () => Add(e.Key), Sign(e.Icon), !keys.Contains(e.Key))));
         yield return Pick("Dividing line", () => Add("|"));
         yield return new Separator();
-        if (bar == Settings.MyBar) yield return Pick("Rename this toolbar…", RenameMine);
-        else yield return Pick("Back to pens and eraser", () => { bar.Clear(); bar.AddRange(new Settings().FullBar); DropUnused(); Changed(); });
-        if (bar.Count > 0 && bar == Settings.MyBar) yield return Pick("Empty this toolbar", () => { bar.Clear(); DropUnused(); Changed(); Say("Toolbar emptied. Your saved pens on Draw are still there."); }, Sign("trash"));
+        if (IsMine(bar)) yield return Pick("Rename this toolbar…", RenameMine);
+        else yield return Pick("Back to the usual tools", () => ResetBar(bar), Sign("undo"));
+        if (keys.Count > 0 && IsMine(bar)) yield return Pick("Empty this toolbar", () => { keys.Clear(); DropUnused(); Changed(); Say("Toolbar emptied. Your saved pens on Draw are still there."); }, Sign("trash"));
     }
 
-    private void EntryMenu(List<string> bar, string key, FrameworkElement near)
+    /// <summary>The usual tools in the usual order. Pens stay.</summary>
+    private void ResetBar(Bar bar) { if (IsMine(bar)) return; bar.Keys.Clear(); bar.Keys.AddRange(bar.Usual()); DropUnused(); Changed(); }
+
+    private void EntryMenu(Bar bar, FrameworkElement near)
     {
-        // The menu may have been opened on one pen of "all pens", which has no place of its own yet.
-        var panel = bar == Settings.MyBar ? MyTools : FullStrip; int place = panel.Children.IndexOf(near), last = panel.Children.OfType<FrameworkElement>().Count(x => x is not IconButton { Tag: null }) - 1;
-        void Move(int by) { ExpandAll(bar); if (place + by < 0 || place + by >= bar.Count) return; (bar[place], bar[place + by]) = (bar[place + by], bar[place]); Changed(); }
-        void Remove() { ExpandAll(bar); bar.RemoveAt(place); DropUnused(); Changed(); }
+        // Places are counted among the buttons, because "all pens" is one name for several of them.
+        var keys = bar.Keys; var all = Movable(bar.Panel); int place = all.IndexOf(near); if (place < 0) return; var pen = PenOf(_keys[near]);
+        void Move(int by) { ExpandAll(keys); if (place + by < 0 || place + by >= keys.Count) return; (keys[place], keys[place + by]) = (keys[place + by], keys[place]); Changed(); }
+        void Remove()
+        {
+            if (bar == DrawBar && pen != null) { RemovePen(pen); return; }
+            ExpandAll(keys); keys.RemoveAt(place); DropUnused(); Changed();
+        }
         var items = new List<object>();
-        if (PenOf(key) is { } p) { items.Add(Pick("Colour and thickness…", () => PenOptions(p, near), Sign("palette"))); items.Add(Pick("Duplicate", () => Duplicate(p, bar, place), Sign("duplicate"))); }
-        items.Add(Pick("Move left", () => Move(-1), Sign("back"), place > 0)); items.Add(Pick("Move right", () => Move(1), null, place < last));
-        items.Add(Pick("Remove from this toolbar", Remove, Sign("trash")));
-        items.Add(new Separator()); items.Add(Pick("Add", null, Sign("plus"), true, AddItems(bar, place)));
+        if (pen != null) { items.Add(Pick("Colour and thickness…", () => PenOptions(pen, near), Sign("palette"))); items.Add(Pick("Duplicate", () => Duplicate(pen, bar == DrawBar ? null : bar, place), Sign("duplicate"))); }
+        items.Add(Pick("Move left", () => Move(-1), Sign("back"), place > 0)); items.Add(Pick("Move right", () => Move(1), null, place < all.Count - 1));
+        items.Add(Pick("Remove from this toolbar", Remove, Sign("trash"), bar != DrawBar || pen == null || Settings.Pens.Count > 1));
+        items.Add(new Separator()); items.Add(Pick("Add", null, Sign("plus"), true, AddItems(bar, place))); items.Add(SettingsItem(near));
         ShowMenu(items);
     }
 
@@ -228,11 +295,11 @@ public partial class MainWindow
     }
 
     private void RenameMine() { if (Ask.For(this, "Name of your toolbar", Settings.MyName) is { } n && n.Trim() != "") { Settings.MyName = n.Trim(); MyTab.Label = Settings.MyName; SaveList(); } }
-    private void MyTab_Menu(object sender, ContextMenuEventArgs e) { e.Handled = true; ShowTab("My"); ShowMenu(AddItems(Settings.MyBar)); }
+    private void MyTab_Menu(object sender, ContextMenuEventArgs e) { ShowTab("My"); Bar_Menu(sender, e); }
 
     // ---- adding and removing pens ------------------------------------------------------------------
 
-    private void NewPen(bool highlighter, List<string>? bar, int after = -1)
+    private void NewPen(bool highlighter, Bar? bar, int after = -1)
     {
         var like = Settings.Pens.FindLast(p => p.Highlighter == highlighter);
         // A colour that isn't on the bar yet, so the new pen can be told apart.
@@ -240,22 +307,20 @@ public partial class MainWindow
         AddPen(new PenPreset { Color = color, Width = like?.Width ?? (highlighter ? 18 : 2.2), Highlighter = highlighter, Pressure = !highlighter && (like?.Pressure ?? true) }, bar, after);
     }
 
-    private void Duplicate(PenPreset p, List<string>? bar, int after = -1) => AddPen(new PenPreset { Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure }, bar, after, p);
+    private void Duplicate(PenPreset p, Bar? bar, int after = -1) => AddPen(new PenPreset { Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure }, bar, after, p);
 
     /// <summary>Adds a pen to Draw, or only to an own bar, chooses it and shows its options.</summary>
-    private void AddPen(PenPreset p, List<string>? bar, int after = -1, PenPreset? next = null)
+    private void AddPen(PenPreset p, Bar? bar, int after = -1, PenPreset? next = null)
     {
         p.OnlyMine = bar != null;
         int at = next == null ? -1 : Settings.Pens.IndexOf(next); Keep(() => Settings.Pens.Insert(at < 0 ? Settings.Pens.Count : at + 1, p));
-        bar?.Insert(After(bar, after), PenKey(p));
+        bar?.Keys.Insert(After(bar.Keys, after), PenKey(p));
         Changed(); PickPen(p);
-        OpenPen(p, bar == null ? Pens : bar == Settings.MyBar ? MyTools : FullStrip);
+        OpenPen(p, (bar ?? DrawBar).Panel);
     }
 
     private void OpenPen(PenPreset p, Panel on) => Dispatcher.BeginInvoke(() =>
     { if (on.Children.OfType<PenButtonControl>().FirstOrDefault(b => b.Tag == p) is { IsVisible: true } b) PenOptions(p, b); }, DispatcherPriority.Loaded);
-
-    private void Swap(PenPreset a, PenPreset b) { Keep(() => { int i = Settings.Pens.IndexOf(a), k = Settings.Pens.IndexOf(b); (Settings.Pens[i], Settings.Pens[k]) = (b, a); }); Changed(); }
 
     /// <summary>Takes a pen off Draw. It stays if an own bar still shows it.</summary>
     private void RemovePen(PenPreset p)

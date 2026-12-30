@@ -38,7 +38,7 @@ public partial class MainWindow : Window
         _library = library; _sideOpen = Settings.Sidebar != SidebarStyle.Hidden;
         Look.Apply(Settings);
         InitializeComponent();
-        Canvas.Attach(library);
+        Canvas.Attach(library); Canvas.OnTop = () => SideFloats ? [Side, SelectionBar, ZoomCard, Toast, FullBar] : [SelectionBar, ZoomCard, Toast, FullBar];
         PlaceWindow();
         SizeChanged += (_, _) => FitToWidth();
         _saveTimer = Timer(1000, () => SaveNow());
@@ -67,12 +67,13 @@ public partial class MainWindow : Window
         PreviewKeyUp += (_, e) => { if (e.Key == Key.Space) Canvas.HoldSpace(false); };
         Deactivated += (_, _) => { Canvas.HoldSpace(false); SaveNow(); };
         Closing += OnClosing;
-        SourceInitialized += (_, _) => { _ = new PenInput(Canvas, (HwndSource)PresentationSource.FromVisual(this)); Look.TitleBar(this, Settings.Theme); };
+        SourceInitialized += (_, _) => { _ = new PenInput(Canvas, (HwndSource)PresentationSource.FromVisual(this)) { HoldMeansMove = HoldMeansMove }; Look.TitleBar(this, Settings.Theme); };
 
-        MyTab.Label = Settings.MyName; BuildBars(); ShowTab("Draw");
+        MyTab.Label = Settings.MyName; MakeMovable(); BuildBars(); ShowTab("Draw");
         OpenFirstPage(); ApplyLook(); ClearOldSheets(); StartBackups(); ListenToAgents();
         Task.Run(() => { try { _library.IndexMissingPages(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } });
-        Loaded += (_, _) => Canvas.Focus();
+        Loaded += (_, _) => { Canvas.Focus(); if (Settings.PenSeen) Dispatcher.BeginInvoke(() => Canvas.OpenWet(), DispatcherPriority.ApplicationIdle); };
+        Closed += (_, _) => Canvas.CloseWet();
     }
 
     private void PlaceWindow()
@@ -94,11 +95,22 @@ public partial class MainWindow : Window
     private void FitToWidth()
     {
         bool words = Settings.Labels && ActualWidth >= Look.Size(1180, 1020, 1160);
-        foreach (var (b, text) in new[] { (AreaButton, "Copy area"), (SpaceButton, "Make room"), (SettingsButton, "Pen settings"), (PdfButton, "PDF"), (PictureButton, "Picture"), (InsertPageButton, "New page"),
-            (LookButton, "Appearance"), (PaperButton, "Paper"), (SideButton, "Notebooks"), (FullButton2, "Fullscreen") }) b.Label = words ? text : "";
-        foreach (var (b, e) in OwnButtons) b.Label = words && e.Words && MyTools.Children.Contains(b) ? e.Name : "";
+        foreach (var bar in AllBars)
+        {
+            void Words(bool on) { foreach (var b in bar.Panel.Children.OfType<IconButton>()) if (b.Tag is Entry { Words: true } e) b.Label = on ? e.Name : ""; }
+            Words(words && bar.Words);
+            // Words only where they don't push tools into a second row.
+            if (words && bar.Words && ActualWidth > 0 && Room() is var room && Wide(bar.Panel) > room) Words(false);
+        }
         LaySidebar();
     }
+
+    private double Room()
+    {
+        static double W(FrameworkElement e) { e.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); return e.DesiredSize.Width; }
+        return ActualWidth - 34 - (Settings.Spacing == Spacing.Small ? W(Tabs) + W(Corner) : 0);
+    }
+    private static double Wide(Panel p) { double all = 0; foreach (UIElement c in p.Children) { c.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity)); all += c.DesiredSize.Width; } return all; }
 
     private static DispatcherTimer Timer(int ms, Action tick)
     {
@@ -241,7 +253,7 @@ public partial class MainWindow : Window
         _filling = false;
         // Rebuilding the list drops the keyboard focus that the arrow keys need.
         if (listFocused && _current != null) { UpdateLayout(); (Pages.ItemContainerGenerator.ContainerFromItem(_current) as UIElement)?.Focus(); }
-        NewPageButton.IsEnabled = InsertPageButton.IsEnabled = _section != null;
+        NewPageButton.IsEnabled = _section != null; ShowUndo();
         NoPage.Visibility = _current == null ? Visibility.Visible : Visibility.Collapsed;
         Title = _current == null ? "BanaNotes" : $"{(_current.Title == "" ? "Untitled page" : _current.Title)} – BanaNotes";
     }
@@ -366,18 +378,16 @@ public partial class MainWindow : Window
 
     private void ShowTool()
     {
-        foreach (var (b, t) in new[] { (SelectButton, Tool.Select), (LassoButton, Tool.Lasso), (TextButton, Tool.Text), (EraserButton, Tool.Eraser),
-            (ShapeButton, Tool.Shape), (AreaButton, Tool.CopyArea), (SpaceButton, Tool.Space), (HandButton, Tool.Hand) }) b.On = Canvas.Tool == t;
-        ShapeButton.Icon = Settings.Shape.ToString();
         var pen = CurrentPen; foreach (var b in PenButtons) b.On = b.Tag == pen;
-        foreach (var (b, e) in OwnButtons) { if (e.Tool != null) b.On = Canvas.Tool == e.Tool; if (e.Tool == Tool.Shape) b.Icon = Settings.Shape.ToString(); }
+        foreach (var (b, e) in ToolButtons) { if (e.Tool != null) b.On = Canvas.Tool == e.Tool; if (e.Tool == Tool.Shape) b.Icon = Settings.Shape.ToString(); }
     }
 
-    private void ShowUndo() { UndoButton.IsEnabled = Canvas.Page?.CanUndo == true; RedoButton.IsEnabled = Canvas.Page?.CanRedo == true; PdfButton.IsEnabled = PictureButton.IsEnabled = PaperButton.IsEnabled = Canvas.Page != null;
-        foreach (var (b, e) in OwnButtons) b.IsEnabled = e.Key switch { "undo" => UndoButton.IsEnabled, "redo" => RedoButton.IsEnabled, "pdf" or "picture" or "paper" or "paste" => Canvas.Page != null, _ => true };
+    private void ShowUndo()
+    {
+        UndoButton.IsEnabled = Canvas.Page?.CanUndo == true; RedoButton.IsEnabled = Canvas.Page?.CanRedo == true;
+        foreach (var (b, e) in ToolButtons) b.IsEnabled = e.Key switch { "undo" => UndoButton.IsEnabled, "redo" => RedoButton.IsEnabled, "pdf" or "picture" or "paper" or "paste" => Canvas.Page != null, "newpage" => _section != null, _ => true };
     }
 
-    private void Tool_Click(object sender, RoutedEventArgs e) => UseTool(Enum.Parse<Tool>((string)((FrameworkElement)sender).Tag), (UIElement)sender);
     private void Undo_Click(object? s, RoutedEventArgs? e) { Canvas.CancelGesture(); Canvas.CommitText(); Canvas.EndCrop(false); Canvas.Page?.Undo(); ShowUndo(); }
     private void Redo_Click(object? s, RoutedEventArgs? e) { Canvas.CancelGesture(); Canvas.EndCrop(false); Canvas.Page?.Redo(); ShowUndo(); }
 
@@ -558,14 +568,13 @@ public partial class MainWindow : Window
     private void TextOptions(UIElement? near = null)
     {
         bool now = Canvas.IsTyping || Canvas.Selected.Any(i => i is TextItem);
-        ShowOptions(near ?? TextButton, Head(now ? "Text size" : "Size of new text", true),
+        ShowOptions(near ?? ButtonOf("text") ?? (UIElement)Toolbar, Head(now ? "Text size" : "Size of new text", true),
             Number(Presets.TextPt, Units.Pt, "pt", "Text size", now ? Canvas.TextLook.Size : Settings.TextSize, [8, 10, 12, 14, 18, 24, 36],
                 v => { if (now) Canvas.Restyle(t => t with { Size = v }); else Settings.TextSize = v; }, "text"),
             Head("Colour"), Palette([Presets.Main], now ? Canvas.TextLook.Color : Settings.TextColor, c => { if (now) Canvas.Recolor(c); else Settings.TextColor = c; }, Settings.LastColors));
     }
 
     private bool _paperLines;
-    private void Paper_Click(object sender, RoutedEventArgs e) => PaperOptions((UIElement)sender);
     private void PaperOptions(UIElement near)
     {
         if (Canvas.Page is not { } page) return;
@@ -591,7 +600,6 @@ public partial class MainWindow : Window
     private static IconButton TextButtonOf(string label, Action run) { var b = new IconButton { Label = label, HorizontalAlignment = HorizontalAlignment.Left, Height = Look.Size(40, 34, 28) }; b.Click += (_, _) => run(); return b; }
     private static UIElement Spaced(FrameworkElement e) { e.Margin = new Thickness(0, 12, 0, 0); return e; }
 
-    private void Settings_Click(object sender, RoutedEventArgs e) => PenSettings((UIElement)sender);
     private void PenSettings(UIElement near)
     {
         var pen = Canvas.LastPenPressure is { } p ? $"Pen detected. Last pressure: {p:P0}." : "No pen seen yet. Move your pen over the page. If only the mouse pointer moves, turn on Windows Ink in your tablet's settings.";
@@ -599,6 +607,8 @@ public partial class MainWindow : Window
             Head("Pressure needed for thick lines", true), Choices([("Light", 0.65), ("Normal", 1.0), ("Firm", 1.6)], Settings.PressureCurve, v => Settings.PressureCurve = v),
             Head("Button on the side of the pen"), Choices([("Lasso", PenButton.Lasso), ("Eraser", PenButton.Eraser), ("Move page", PenButton.Pan)], Settings.PenButton, v => Settings.PenButton = v),
             Head("While a pen or the eraser is chosen, the mouse"), Choices([("Points and selects", false), ("Draws too", true)], Settings.MouseDraws, v => { Settings.MouseDraws = v; }),
+            Head("Ink while you write"), Choices([("Right away", true), ("Normal", false)], Settings.FastInk, v => { Settings.FastInk = v; SaveList(); }),
+            Note("Right away draws straight to the screen, so the ink stays at the tip. Choose Normal if anything flickers while you write."),
             Note(pen));
     }
 
@@ -756,6 +766,7 @@ public partial class MainWindow : Window
     {
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
         if (_grip != Grip.None) { if (e.Key == Key.Escape) EndGrip(); e.Handled = true; return; }
+        if (_held is { Lifted: true }) { if (e.Key == Key.Escape) PutDown(false); e.Handled = true; return; }
         if (alt) return;
         if (FilePage.Visibility == Visibility.Visible)
         {

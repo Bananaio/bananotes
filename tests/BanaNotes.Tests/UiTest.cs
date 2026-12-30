@@ -12,7 +12,7 @@ using BanaNotes;
 /// Drives the real window with a simulated Windows Ink pen: run with  --ui OUTPUT_FOLDER --library EMPTY_FOLDER.
 /// Takes over the pointer for a few seconds and uses the clipboard.
 /// </summary>
-internal static class UiTest
+internal static partial class UiTest
 {
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)]
@@ -45,14 +45,14 @@ internal static class UiTest
 
     public static int Run(string[] args, Func<string, int, byte[]> miniPdf)
     {
-        bool perf = args.Contains("--perf"), looks = args.Contains("--looks"), pages = args.Contains("--pages");
-        var outDir = perf ? "" : args[Array.IndexOf(args, looks ? "--looks" : pages ? "--pages" : "--ui") + 1]; if (!perf) Directory.CreateDirectory(outDir);
+        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks"), pages = args.Contains("--pages"), bars = args.Contains("--bars");
+        var outDir = perf ? "" : args[Array.IndexOf(args, looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (!perf) Directory.CreateDirectory(outDir);
         var app = new App(); app.InitializeComponent();
         app.DispatcherUnhandledException += (_, e) => { _failed++; Console.WriteLine("FAILED: error in the app: " + e.Exception); };
         app.Startup += (_, _) => app.Dispatcher.BeginInvoke(async () =>
         {
             var w = (MainWindow)app.MainWindow;
-            try { if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else await Script(w, outDir, miniPdf); }
+            try { if (lag) await LagTest.App(w, Environment.GetEnvironmentVariable("LAGSHOTS")); else if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else if (bars) await Bars(w, outDir); else await Script(w, outDir, miniPdf); }
             catch (Exception e) { _failed++; Console.WriteLine("FAILED: " + e); }
             // Closing in the middle of an export: the window has to finish with OneNote and then close by itself.
             if (args.Contains("--onenote")) _ = w.SaveOneNoteFile(MainWindow.Scope.Notebook, System.IO.Path.Combine(outDir, "stopped.onepkg"));
@@ -161,7 +161,7 @@ internal static class UiTest
 
             // Closing a panel by tapping the page must not leave a dot, but writing straight away must work.
             var panel = (System.Windows.Controls.Primitives.Popup)w.FindName("Options");
-            var button = (System.Windows.Controls.Primitives.ButtonBase)w.FindName("SettingsButton");
+            var button = (System.Windows.Controls.Primitives.ButtonBase)w.ButtonOf("settings")!;
             Check(button.IsVisible, "the pen settings are on the Draw tab");
             async Task OpenPanel() { button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await Task.Delay(300); Check(panel.IsOpen, "the settings panel opens"); }
             await OpenPanel(); await Stroke([new Point(120, 480), new Point(121, 480)], _ => 0.5);
@@ -175,7 +175,7 @@ internal static class UiTest
             foreach (bool full in new[] { false, true })
             {
                 w.SetFull(full); await Task.Delay(700); string where = full ? "fullscreen" : "window";
-                var some = full ? ((System.Windows.Controls.Panel)w.FindName("FullStrip")).Children[1] : button; var top = some.PointToScreen(new Point(some.RenderSize.Width / 2, some.RenderSize.Height / 2));
+                var some = full ? ((System.Windows.Controls.Panel)w.FindName("FullStrip")).Children[4] : button; var top = some.PointToScreen(new Point(some.RenderSize.Width / 2, some.RenderSize.Height / 2));
                 async Task Hover(Point from, int times = 4) { for (int i = 0; i < times; i++) await Send(new(from.X + i, from.Y), 0x20000 | 2, 0, 0); await Task.Delay(60); }
                 await Hover(new(400, 300)); Check(WindowsPointer() == 0, $"{where}: only the drawn pointer over the page");
                 await Hover(c.PointFromScreen(top)); Check(WindowsPointer() != 0, $"{where}: over a button the pointer of Windows is there"); Check(some.IsMouseOver, $"{where}: and the button notices the pen");
@@ -300,12 +300,12 @@ internal static class UiTest
                 var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(b)); using (var f = System.IO.File.Create(System.IO.Path.Combine(outDir, file))) png.Save(f);
                 panel.IsOpen = false; await Task.Delay(300);
             }
-            await PanelShot((System.Windows.Controls.Primitives.ButtonBase)((System.Windows.Controls.Panel)w.FindName("Pens")).Children[0], "20-pen-panel.png");
-            w.ShowTab("View"); c.SetPaper(new Paper(PaperKind.Grid, 5 * Units.Mm)); await PanelShot((System.Windows.Controls.Primitives.ButtonBase)w.FindName("PaperButton"), "21-paper-panel.png"); c.SetPaper(new Paper());
-            w.ShowTab("Draw"); c.Tool = Tool.Text; await PanelShot((System.Windows.Controls.Primitives.ButtonBase)w.FindName("TextButton"), "22-text-panel.png"); w.PreviewPen(0);
+            await PanelShot((System.Windows.Controls.Primitives.ButtonBase)w.PensOnDraw[0], "20-pen-panel.png");
+            w.ShowTab("View"); c.SetPaper(new Paper(PaperKind.Grid, 5 * Units.Mm)); await PanelShot((System.Windows.Controls.Primitives.ButtonBase)w.ButtonOf("paper")!, "21-paper-panel.png"); c.SetPaper(new Paper());
+            w.ShowTab("Draw"); c.Tool = Tool.Text; await PanelShot((System.Windows.Controls.Primitives.ButtonBase)w.ButtonOf("text")!, "22-text-panel.png"); w.PreviewPen(0);
 
             // Numbers in the pen panel
-            var penButton = (System.Windows.Controls.Primitives.ButtonBase)((System.Windows.Controls.Panel)w.FindName("Pens")).Children[0];
+            var penButton = (System.Windows.Controls.Primitives.ButtonBase)w.PensOnDraw[0];
             penButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); await Task.Delay(400);
             var number = Inside<NumberBox>(panel.Child); Check(number != null, "the pen panel has a number");
             if (number != null)
@@ -463,7 +463,7 @@ internal static class UiTest
         w.Activate(); await Task.Delay(500);
         var c = w.Canvas; var s = w.LibrarySettings; var lib = w.LibraryForTest;
         T Get<T>(string name) where T : class => (T)w.FindName(name);
-        void Click(string name) => Get<System.Windows.Controls.Primitives.ButtonBase>(name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        void Click(string name) => (Get<System.Windows.Controls.Primitives.ButtonBase>(name) ?? w.ButtonOf(name)!).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         var panel = Get<System.Windows.Controls.Primitives.Popup>("Options");
         void Press(DependencyObject root, string label)
         {
@@ -489,10 +489,10 @@ internal static class UiTest
             Check(s.PenStyle == PenStyle.Full && s.DrawPointer.Shape == PointerShape.Dot && s.SelectPointer.Shape == PointerShape.Windows, "starts with full colour pens, a dot, and the arrow of Windows");
             foreach (var theme in Enum.GetValues<Theme>())
             {
-                w.ShowTab("View"); Click("LookButton"); await Task.Delay(70); Press(panel.Child, theme.ToString()); Press(panel.Child, "Medium"); await Task.Delay(90); panel.IsOpen = false; await Task.Delay(50);
+                w.ShowTab("View"); Click("look"); await Task.Delay(70); Press(panel.Child, theme.ToString()); Press(panel.Child, "Medium"); await Task.Delay(90); panel.IsOpen = false; await Task.Delay(50);
                 foreach (var (name, kind) in new[] { ("Outline", PenStyle.Outline), ("Dots", PenStyle.Dot), ("Classic", PenStyle.Classic), ("Full colour", PenStyle.Full) })
                 {
-                    w.ShowTab("View"); Click("PenLookButton"); await Task.Delay(70); Tick(name); await Task.Delay(70); Check(s.PenStyle == kind && panel.IsOpen, $"pens: {name}");
+                    w.ShowTab("View"); Click("penlook"); await Task.Delay(70); Tick(name); await Task.Delay(70); Check(s.PenStyle == kind && panel.IsOpen, $"pens: {name}");
                     if (kind == PenStyle.Full) foreach (var rim in Enum.GetValues<Rim>().Reverse())
                     {
                         Tick(rim.ToString()); await Task.Delay(50); Check(s.PenRim == rim, $"pen rim {rim}");
@@ -503,18 +503,18 @@ internal static class UiTest
                     s.PenRim = null;
                 }
             }
-            w.ShowTab("View"); Click("PenLookButton"); await Task.Delay(90); var pens = Get<System.Windows.Controls.Panel>("Pens"); w.ShowTab("Draw"); await Task.Delay(50); double normal = pens.Children[0].RenderSize.Width;
-            Press(panel.Child, "Large"); await Task.Delay(90); Check(pens.Children[0].RenderSize.Width > normal + 5, "large pens are larger"); panel.IsOpen = false; await Shot("pens-large.png");
-            w.ShowTab("View"); Click("PenLookButton"); await Task.Delay(90); Press(panel.Child, "Normal"); panel.IsOpen = false;
+            w.ShowTab("View"); Click("penlook"); await Task.Delay(90); w.ShowTab("Draw"); await Task.Delay(50); double normal = w.PensOnDraw[0].RenderSize.Width;
+            Press(panel.Child, "Large"); await Task.Delay(90); Check(w.PensOnDraw[0].RenderSize.Width > normal + 5, "large pens are larger"); panel.IsOpen = false; await Shot("pens-large.png");
+            w.ShowTab("View"); Click("penlook"); await Task.Delay(90); Press(panel.Child, "Normal"); panel.IsOpen = false;
 
-            w.ShowTab("View"); Click("LookButton"); await Task.Delay(70); Press(panel.Child, "Light"); await Task.Delay(90); panel.IsOpen = false; await Task.Delay(50);
+            w.ShowTab("View"); Click("look"); await Task.Delay(70); Press(panel.Child, "Light"); await Task.Delay(90); panel.IsOpen = false; await Task.Delay(50);
             foreach (var paper in new[] { "#FFFFFF", "#1B2A41" })
             {
                 c.SetPaper(new Paper { Color = paper }); var on = paper == "#FFFFFF" ? "white" : "dark";
                 foreach (var part in new[] { "When drawing", "When selecting" })
                 {
                     bool drawing = part == "When drawing"; var look = drawing ? s.DrawPointer : s.SelectPointer;
-                    Click("PointerButton"); await Task.Delay(70); Press(panel.Child, part); await Task.Delay(50);
+                    Click("pointer"); await Task.Delay(70); Press(panel.Child, part); await Task.Delay(50);
                     foreach (var shape in drawing ? new[] { "Ring", "Cross", "Target", "Rhombus", "Dot" } : ["Ring", "Cross", "Arrow", "Dot", "Windows"])
                     {
                         Tick(shape); await Task.Delay(50); Check(look.Shape.ToString() == shape && panel.IsOpen, $"{part}: {shape}"); Check(((FrameworkElement)panel.Child).ActualHeight < w.ActualHeight, $"{part}, {shape}: the panel fits");
@@ -534,16 +534,18 @@ internal static class UiTest
             // The area for selecting
             foreach (var paper in new[] { "#FFFFFF", "#1B2A41" })
             {
-                c.SetPaper(new Paper { Color = paper }); var on = paper == "#FFFFFF" ? "white" : "dark"; Click("PointerButton"); await Task.Delay(70); Press(panel.Child, "Selection area"); await Task.Delay(70);
-                foreach (var style in new[] { "Blue", "OneNote" }) { Tick(style); await Task.Delay(70); Check(s.Area.Style.ToString() == style, $"area: {style}"); Picture((FrameworkElement)panel.Child, $"area-{on}-{style}.png"); }
+                c.SetPaper(new Paper { Color = paper }); var on = paper == "#FFFFFF" ? "white" : "dark"; Click("pointer"); await Task.Delay(70); Press(panel.Child, "Selection area"); await Task.Delay(70);
+                foreach (var style in new[] { "Blue", "Mint", "Rose", "Sunshine", "Blueprint", "Lilac", "Graphite", "OneNote" }) { Tick(style); await Task.Delay(70); Check(s.Area.Style.ToString() == style, $"area: {style}"); Picture((FrameworkElement)panel.Child, $"area-{on}-{style}.png"); }
                 if (on == "white")
                 {
                     Check(((FrameworkElement)panel.Child).ActualHeight < w.ActualHeight, "area: the panel fits");
                     Every(Every(panel.Child).OfType<NumberBox>().First()).OfType<System.Windows.Controls.TextBox>().First().Text = "50"; Check(s.Area.Clear() == 50, $"area: transparency ({s.Area.Clear()})");
                     Every(panel.Child).OfType<System.Windows.Controls.Button>().Last(b => (b.Tag as string) == "#D0342C").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Check(s.Area.Color == "#D0342C", "area: colour");
+                    foreach (var name in new[] { "Hatch", "Stitched", "Cut", "Diamonds" }) { Tick(name); await Task.Delay(40); } Press(panel.Child, "Hide"); await Task.Delay(40);
+                    Check(s.Area is { Fill: AreaFill.Hatch, Rim: AreaRim.Stitched, Corners: AreaCorners.Cut, Grips: AreaGrips.Diamond, Glow: false, Color: "#D0342C" }, "area: every part can be chosen by itself");
                     var rules = Every(panel.Child).OfType<IconButton>().Where(b => b.Label == "Fully inside").ToList(); Check(rules.Count == 2, "a rule for the frame and one for the lasso");
                     rules[0].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Check(s.Area.Frame == Take.Whole && s.Area.Lasso == Take.Half, "area: the frame has its own rule"); await Task.Delay(70); Picture((FrameworkElement)panel.Child, "area-own.png");
-                    Tick("OneNote"); await Task.Delay(50); Check(s.Area is { Color: "", Transparency: null, Frame: Take.Whole }, "area: a look brings its own colours, the rule stays"); s.Area = new();
+                    Tick("OneNote"); await Task.Delay(50); Check(s.Area is { Color: "", Transparency: null, Fill: null, Rim: null, Corners: null, Grips: null, Glow: null, Frame: Take.Whole }, "area: a look brings its own colours, the rule stays"); s.Area = new();
                 }
                 Press(panel.Child, "When drawing"); panel.IsOpen = false; await Task.Delay(50);
             }
@@ -595,7 +597,7 @@ internal static class UiTest
             Check(await Write() == (true, false, false, true) && c.Page.Items.Count == items + 1, "the pointer is gone while the pen writes and back when it lifts"); c.Page.Undo();
             Check(await Write(true) == (true, true, true, true), "the eraser keeps showing its size");
             s.Pen = 4; Check(await Write() == (true, false, false, true), "it hides for a highlighter too"); c.Page.Undo(); s.Pen = 0;
-            Click("PointerButton"); await Task.Delay(70); Press(panel.Child, "When drawing"); await Task.Delay(50); Press(panel.Child, "Keep showing it"); panel.IsOpen = false; await Task.Delay(50);
+            Click("pointer"); await Task.Delay(70); Press(panel.Child, "When drawing"); await Task.Delay(50); Press(panel.Child, "Keep showing it"); panel.IsOpen = false; await Task.Delay(50);
             Check(!s.DrawPointer.HideWhileWriting && await Write() == (true, true, true, true), "or it stays, if chosen"); c.Page.Undo(); s.DrawPointer.HideWhileWriting = true; Check(c.Page.Items.Count == items, "and the page is as before");
 
             // Hovering with a pen, and speed
@@ -604,7 +606,7 @@ internal static class UiTest
             c.Tool = Tool.Select; s.SelectPointer.Shape = PointerShape.Dot; c.PointerChanged(); Check(c.Cursor != System.Windows.Input.Cursors.Arrow && c.Cursor != System.Windows.Input.Cursors.None, "selecting uses the chosen pointer");
             c.Tool = Tool.Lasso; Check(c.Cursor != System.Windows.Input.Cursors.Cross, "and so does the lasso"); s.SelectPointer.Shape = PointerShape.Windows; c.PointerChanged(); Check(c.Cursor == System.Windows.Input.Cursors.Cross, "unless Windows draws it"); c.Tool = Tool.Pen;
 
-            w.ShowTab("View"); Click("LookButton"); await Task.Delay(70); Press(panel.Child, was.Theme.ToString()); Press(panel.Child, was.Spacing.ToString()); await Task.Delay(90); panel.IsOpen = false;
+            w.ShowTab("View"); Click("look"); await Task.Delay(70); Press(panel.Child, was.Theme.ToString()); Press(panel.Child, was.Spacing.ToString()); await Task.Delay(90); panel.IsOpen = false;
 
             // The strongest difference between a pointer and what is behind it
             static double Contrast(Drawing d, string page)
@@ -630,7 +632,7 @@ internal static class UiTest
         foreach (var (theme, spacing, side) in new[] { (Theme.Light, Spacing.Large, SidebarStyle.TwoColumns), (Theme.Light, Spacing.Medium, SidebarStyle.TwoColumns), (Theme.Dark, Spacing.Medium, SidebarStyle.OneColumn),
             (Theme.Black, Spacing.Small, SidebarStyle.TwoColumns), (Theme.Light, Spacing.Small, SidebarStyle.OneColumn) })
         {
-            w.ShowTab("View"); Click("LookButton"); await Task.Delay(250); Check(panel.IsOpen, "the appearance panel opens");
+            w.ShowTab("View"); Click("look"); await Task.Delay(250); Check(panel.IsOpen, "the appearance panel opens");
             Press(panel.Child, theme.ToString()); Press(panel.Child, spacing.ToString()); Press(panel.Child, side == SidebarStyle.OneColumn ? "One column" : "Two columns"); await Task.Delay(400);
             Check(s.Theme == theme && s.Spacing == spacing && s.Sidebar == side && panel.IsOpen, $"choosing {theme}, {spacing}, {side} is applied and keeps the panel open");
             var body = (FrameworkElement)panel.Child; Check(body.ActualHeight < w.ActualHeight, "the panel fits"); Picture(body, $"look-{theme}-{spacing}-{side}-panel.png");
@@ -644,9 +646,9 @@ internal static class UiTest
         await PenAndPointerLooks();
 
         // Hidden: opens on top of the page and closes after a choice
-        s.Sidebar = SidebarStyle.Hidden; w.ShowTab("View"); Click("LookButton"); await Task.Delay(200); Press(panel.Child, "Hidden"); panel.IsOpen = false; await Task.Delay(200);
+        s.Sidebar = SidebarStyle.Hidden; w.ShowTab("View"); Click("look"); await Task.Delay(200); Press(panel.Child, "Hidden"); panel.IsOpen = false; await Task.Delay(200);
         var sideBar = Get<FrameworkElement>("Side"); double full = c.ActualWidth; Check(!sideBar.IsVisible, "hidden notebooks are hidden"); Check(Get<FrameworkElement>("SideQuick").IsVisible, "and a button brings them back");
-        Click("SideButton"); await Task.Delay(150); Check(sideBar.IsVisible && c.ActualWidth == full, "and open on top of the page"); await Shot("look-hidden-open.png");
+        Click("notebooks"); await Task.Delay(150); Check(sideBar.IsVisible && c.ActualWidth == full, "and open on top of the page"); await Shot("look-hidden-open.png");
         Get<System.Windows.Controls.ListBox>("Pages").SelectedIndex = 2; await Task.Delay(150); Check(!sideBar.IsVisible && c.Page!.Title == "Integration by parts", "choosing a page closes them");
 
         // Narrow windows: nothing runs into the buttons on the right
@@ -656,8 +658,8 @@ internal static class UiTest
             s.Spacing = size; w.Width = width;
             foreach (var tab in new[] { "Draw", "Insert", "View", "My" })
             {
-                w.ShowTab("View"); Click("LookButton"); Press(panel.Child, size.ToString()); panel.IsOpen = false; w.ShowTab(tab); await Task.Delay(60); w.UpdateLayout();
-                double undo = Get<FrameworkElement>("UndoButton").TranslatePoint(new(0, 0), w).X, top = Get<FrameworkElement>("UndoButton").TranslatePoint(new(0, 0), w).Y;
+                w.ShowTab("View"); Click("look"); Press(panel.Child, size.ToString()); panel.IsOpen = false; w.ShowTab(tab); await Task.Delay(60); w.UpdateLayout();
+                double undo = Get<FrameworkElement>("Corner").TranslatePoint(new(0, 0), w).X, top = Get<FrameworkElement>("Corner").TranslatePoint(new(0, 0), w).Y;
                 var bad = Every(Get<FrameworkElement>("Toolbar")).OfType<IconButton>().Where(b => b.IsVisible && b.ActualWidth > 0 && b.Name is not ("UndoButton" or "RedoButton" or "FullButton"))
                     .Where(b => { var p = b.TranslatePoint(new(b.ActualWidth, 0), w); return p.X > w.ActualWidth || (p.X > undo + 1 && Math.Abs(p.Y - top) < 20); }).Select(b => b.Name + b.Label).ToList();
                 Check(bad.Count == 0, $"{tab} fits at {width}, {size}: {string.Join(", ", bad)}");
@@ -679,10 +681,11 @@ internal static class UiTest
             var e = (System.Windows.Controls.ContextMenuEventArgs)Activator.CreateInstance(typeof(System.Windows.Controls.ContextMenuEventArgs), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, null, [on, true], null)!;
             on.RaiseEvent(e); await Task.Delay(150);
         }
-        w.ShowTab("Draw"); var draw = Get<System.Windows.Controls.Panel>("Pens"); int had = s.Pens.Count; await Task.Delay(100);
+        w.ShowTab("Draw"); int had = s.Pens.Count; await Task.Delay(100);
         void Plus(System.Windows.Controls.Panel p) => p.Children[^1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        Plus(draw); Choose("New pen"); await Task.Delay(300);
-        Check(s.Pens.Count == had + 1 && s.Pen == had && draw.Children.Count == had + 2 && panel.IsOpen, "plus adds a pen, chooses it and opens its options");
+        void PlusPen() => w.PensOnDraw[^1].RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        PlusPen(); Choose("New pen"); await Task.Delay(300);
+        Check(s.Pens.Count == had + 1 && s.Pen == had && w.PensOnDraw.Count == had + 2 && panel.IsOpen, "plus adds a pen, chooses it and opens its options");
         void Color(string c) => Every(panel.Child).OfType<System.Windows.Controls.Button>().Last(b => (b.Tag as string) == c).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         var many = Presets.Main.Skip(12).Take(12).ToList(); foreach (var x in many) Color(x);
         Check(s.LastColors.Count == 10 && s.LastColors.SequenceEqual(many.AsEnumerable().Reverse().Take(10)), "the last ten colours are kept, newest first"); Check(s.Pens[had].Color == many[^1], "and the pen has the last one");
@@ -691,15 +694,15 @@ internal static class UiTest
         Check(s.Pens[had].Color == many[5] && s.LastColors[0] == many[5], "one click takes a last used colour");
         var sizeBox = Every(panel.Child).OfType<NumberBox>().First(); var typed = Every(sizeBox).OfType<System.Windows.Controls.TextBox>().First(); typed.Text = "0,85"; panel.IsOpen = false; await Task.Delay(100);
         Check(s.LastSizes["pen"].SequenceEqual(new[] { 0.85 }), $"an unusual size is remembered ({string.Join(" ", s.LastSizes["pen"])})");
-        await Right(draw.Children[had]); Choose("Move left"); Check(s.Pens[had - 1].Color == many[5] && s.Pen == had - 1, "a pen moves and stays chosen");
-        await Right(draw.Children[had - 1]); Choose("Duplicate"); await Task.Delay(300); Check(s.Pens.Count == had + 2 && panel.IsOpen, "a pen can be duplicated"); await Task.Delay(100); Picture((FrameworkElement)panel.Child, "pen-panel-size.png");
-        Press(panel.Child, "Remove"); Check(s.Pens.Count == had + 1 && !panel.IsOpen, "and removed from its options"); await Right(draw.Children[had - 1]); Choose("Remove from the toolbar");
-        Check(s.Pens.Count == had && s.OldPens.Count == 2, "or from the menu"); Plus(draw); var old = (System.Windows.Controls.MenuItem)menu().Items[2]!; ((System.Windows.Controls.MenuItem)old.Items[0]!).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent)); menu().IsOpen = false; await Task.Delay(300);
-        Check(s.Pens.Count == had + 1 && s.OldPens.Count == 1, "a removed pen can come back"); panel.IsOpen = false; await Right(draw.Children[had]); Choose("Remove from the toolbar");
+        await Right(w.PensOnDraw[had]); Choose("Move left"); Check(s.Pens[had - 1].Color == many[5] && s.Pen == had - 1, "a pen moves and stays chosen");
+        await Right(w.PensOnDraw[had - 1]); Choose("Duplicate"); await Task.Delay(300); Check(s.Pens.Count == had + 2 && panel.IsOpen, "a pen can be duplicated"); await Task.Delay(100); Picture((FrameworkElement)panel.Child, "pen-panel-size.png");
+        Press(panel.Child, "Remove"); Check(s.Pens.Count == had + 1 && !panel.IsOpen, "and removed from its options"); await Right(w.PensOnDraw[had - 1]); Choose("Remove from this toolbar");
+        Check(s.Pens.Count == had && s.OldPens.Count == 2, "or from the menu"); PlusPen(); var old = (System.Windows.Controls.MenuItem)menu().Items[2]!; ((System.Windows.Controls.MenuItem)old.Items[0]!).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent)); menu().IsOpen = false; await Task.Delay(300);
+        Check(s.Pens.Count == had + 1 && s.OldPens.Count == 1, "a removed pen can come back"); panel.IsOpen = false; await Right(w.PensOnDraw[had]); Choose("Remove from this toolbar");
 
         // The own toolbar
         w.ShowTab("My"); var mine = Get<System.Windows.Controls.Panel>("MyTools"); await Task.Delay(100); await Shot("my-empty.png"); Check(mine.IsVisible && mine.Children.Count == 1, "the own toolbar starts empty");
-        Plus(mine); Picture(menu(), "my-menu.png"); Choose("New highlighter"); await Task.Delay(300); Check(s.Pens.Count == had + 1 && s.Pens[had].OnlyMine && draw.Children.Count == had + 1 && s.MyBar.Count == 1 && panel.IsOpen, "a new pen here does not appear on Draw"); panel.IsOpen = false;
+        Plus(mine); Picture(menu(), "my-menu.png"); Choose("New highlighter"); await Task.Delay(300); Check(s.Pens.Count == had + 1 && s.Pens[had].OnlyMine && w.PensOnDraw.Count == had + 1 && s.MyBar.Count == 1 && panel.IsOpen, "a new pen here does not appear on Draw"); panel.IsOpen = false;
         foreach (var path in new[] { new[] { "Saved pen", "All pens from Draw" }, ["Dividing line"], ["Draw", "Eraser"], ["Draw", "Lines and shapes"], ["Insert", "PDF"], ["View", "Paper"], ["View", "Appearance"], ["File", "Print"], ["Edit", "Undo"] }) { Plus(mine); Choose(path); }
         await Task.Delay(150); await Shot("my-full.png"); Check(mine.Children.Count == 1 + had + 8 + 1, $"everything added is there ({mine.Children.Count})");
         IconButton Mine(string key) => mine.Children.OfType<IconButton>().First(b => b.ToolTip is string t && t.StartsWith(key));
@@ -707,7 +710,13 @@ internal static class UiTest
         Hit(Mine("Eraser")); Check(c.Tool == Tool.Eraser && Mine("Eraser").On && !panel.IsOpen, "a tool works from here"); Hit(Mine("Eraser")); Check(panel.IsOpen && panel.PlacementTarget == Mine("Eraser"), "again for its options, next to it");
         Hit(Mine("Colours")); await Task.Delay(200); Press(panel.Child, "Dark"); await Task.Delay(400); Check(panel.IsOpen && ((FrameworkElement)panel.PlacementTarget).IsVisible, "appearance works from here"); await Shot("my-dark.png"); Plus(mine); await Task.Delay(200); Picture(menu(), "my-menu-dark.png"); ((System.Windows.Controls.MenuItem)menu().Items[4]!).IsSubmenuOpen = true; await Task.Delay(300); Picture((FrameworkElement)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(VisualTreeHelper.GetParent((DependencyObject)((System.Windows.Controls.MenuItem)menu().Items[4]!).Items[^1]!))), "my-submenu-dark.png"); menu().IsOpen = false; Hit(Mine("Colours")); await Task.Delay(200); Press(panel.Child, "Light"); await Task.Delay(300); panel.IsOpen = false;
         await Right(mine.Children[0]); Choose("Remove from this toolbar"); Check(s.Pens.Count == had && s.OldPens.Count == 3, "removing its own pen leaves nothing behind");
-        await Right(mine.Children[1]); Choose("Move left"); Check(s.MyBar[0] == "pen:" + s.Pens[1].Id.ToString("N") && s.Pens.Count == had && draw.Children.Count == had + 1, "pens from Draw can be arranged differently here");
+        await Right(mine.Children[1]); Choose("Move left"); Check(s.MyBar[0] == "pen:" + s.Pens[1].Id.ToString("N") && s.Pens.Count == had && w.PensOnDraw.Count == had + 1, "pens from Draw can be arranged differently here");
+        // Settings of the toolbar, from a right-click on any bar
+        w.ShowTab("Insert"); await Task.Delay(80); await Right(Get<System.Windows.Controls.Panel>("InsertTools").Children[0]); Picture(menu(), "bar-menu.png"); Choose("Toolbar settings…"); await Task.Delay(150); Check(panel.IsOpen, "the settings of the toolbar open"); Picture((FrameworkElement)panel.Child, "bar-settings.png");
+        Press(panel.Child, "Locked"); Check(!s.MoveTools, "tools can be locked"); Press(panel.Child, "Hold and drag"); Check(s.MoveTools, "and moved again");
+        Press(panel.Child, "Hide"); await Task.Delay(120); Check(!s.Labels, "words can be hidden here"); Press(panel.Child, "Show"); await Task.Delay(120); panel.IsOpen = false;
+        await Right(Get<System.Windows.Controls.Panel>("InsertTools").Children[0]); Choose("Remove from this toolbar"); await Right(Get<System.Windows.Controls.Panel>("InsertTools").Children[0]); Choose("Add", "Draw", "Lasso"); Check(string.Join(" ", s.InsertBar) == "picture lasso | newpage", "Insert can be arranged too: " + string.Join(" ", s.InsertBar)); await Shot("bar-insert.png");
+        await Right(Get<System.Windows.Controls.Panel>("InsertTools").Children[0]); Choose("Add", "Back to the usual tools"); Check(string.Join(" ", s.InsertBar) == "pdf picture | newpage", "and put back"); w.ShowTab("My"); await Task.Delay(80);
         await Right(mine); Choose("Empty this toolbar"); Check(mine.Children.Count == 1 && s.Pens.Count == had, "it can be emptied without losing pens"); w.ShowTab("Draw");
 
         // Touchpad: real messages, as Windows sends them. They only count while the pointer is over the page, so it is put there and back.
@@ -719,7 +728,7 @@ internal static class UiTest
         c.ZoomTo(1); c.ScrollTo(0, 0); await Swipe(0x20E, 24, 20); Check(c.ViewOrigin.X > 200 && c.ViewOrigin.Y == 0, $"two fingers sideways move the page sideways ({c.ViewOrigin.X:0})");
         await Swipe(0x20E, -24, 40); Check(c.ViewOrigin.X == 0, "and back, not past the edge");
         await Swipe(0x20A, -24, 20); double down = c.ViewOrigin.Y; Check(down > 200, $"up and down works too ({down:0})");
-        for (int i = 0; i < 20; i++) { SendMessage(hwnd, 0x20A, (nint)((long)-24 << 16), Spot); SendMessage(hwnd, 0x20E, (nint)((long)5 << 16), Spot); await Task.Delay(8); }
+        for (int i = 0; i < 20; i++) { SendMessage(hwnd, 0x20A, (nint)((long)-24 << 16), Spot); SendMessage(hwnd, 0x20E, (nint)((long)1 << 16), Spot); await Task.Delay(8); }
         await Task.Delay(500); Check(c.ViewOrigin.X == 0 && c.ViewOrigin.Y > down + 200, $"a slightly slanted swipe goes straight down ({c.ViewOrigin.X:0})");
         await Swipe(0x20A, 30, 10, 8); Check(c.Zoom > 1.2 && !c.IsMoving, $"pinching zooms ({c.Zoom:0.00})"); c.ZoomTo(1); c.ScrollTo(0, 0);
 
@@ -734,23 +743,23 @@ internal static class UiTest
         c.GlideFit(); await Task.Delay(700); Check(c.ViewOrigin.X == 0 && !c.IsMoving, "fitting the width ends at the left edge"); c.ZoomTo(1); c.ScrollTo(0, 0);
 
         // Fullscreen and back
-        s.Theme = Theme.Light; w.ShowTab("View"); Click("LookButton"); await Task.Delay(200); Press(panel.Child, "Medium"); Press(panel.Child, "Two columns"); panel.IsOpen = false; await Task.Delay(200);
+        s.Theme = Theme.Light; w.ShowTab("View"); Click("look"); await Task.Delay(200); Press(panel.Child, "Medium"); Press(panel.Child, "Two columns"); panel.IsOpen = false; await Task.Delay(200);
         var was = (w.WindowState, w.WindowStyle, w.Left, w.Top, w.Width, w.Height); double before = c.ActualHeight;
         Click("FullButton"); await Task.Delay(700);
         Check(w.IsFull && c.ActualHeight + Get<FrameworkElement>("FullTopBar").ActualHeight >= SystemParameters.PrimaryScreenHeight - 30 && c.ActualWidth >= SystemParameters.PrimaryScreenWidth - 30, $"fullscreen shows only the page ({c.ActualWidth:0} x {c.ActualHeight:0} of {SystemParameters.PrimaryScreenWidth:0} x {SystemParameters.PrimaryScreenHeight:0})");
         await Shot("full.png");
-        var strip = Get<System.Windows.Controls.Panel>("FullStrip"); Check(strip.IsVisible && strip.Children.Count == s.Pens.Count + 1 && !Get<FrameworkElement>("Toolbar").IsVisible, "with the pens and the eraser at the top");
+        var strip = Get<System.Windows.Controls.Panel>("FullStrip"); Check(strip.IsVisible && strip.Children.Count == s.Pens.Count + 4 && !Get<FrameworkElement>("Toolbar").IsVisible, "with undo, redo, the pens and the eraser at the top");
         void Top(string text) { Click(s.FullTop == FullTop.Pens ? "FullMore" : s.FullTop == FullTop.All ? "MoreButton" : "FullTools"); Choose(text); }
         Top("All tools"); await Task.Delay(200); Check(Get<FrameworkElement>("Toolbar").IsVisible && !strip.IsVisible, "all tools can be shown in fullscreen"); await Shot("full-tools.png");
         Top("Nothing"); await Task.Delay(200); Check(!Get<FrameworkElement>("Toolbar").IsVisible && !strip.IsVisible && Get<FrameworkElement>("FullBar").IsVisible, "or nothing");
         Top("Pens and chosen tools"); await Task.Delay(200);
         // Taking one pen off this bar leaves the others, and Draw keeps them all
-        int pens = s.Pens.Count; await Right(strip.Children[1]); Choose("Remove from this toolbar"); await Task.Delay(100);
-        Check(strip.Children.Count == pens && s.Pens.Count == pens && Get<System.Windows.Controls.Panel>("Pens").Children.Count == pens + 1, $"a pen can be hidden here only ({strip.Children.Count}, {s.Pens.Count})");
+        int pens = s.Pens.Count; await Right(strip.Children[4]); Choose("Remove from this toolbar"); await Task.Delay(100);
+        Check(strip.Children.Count == pens + 3 && s.Pens.Count == pens && w.PensOnDraw.Count == pens + 1, $"a pen can be hidden here only ({strip.Children.Count}, {s.Pens.Count})");
         await Right(strip.Children[^1]); await Shot("full-menu.png"); Picture(menu(), "full-menu-open.png"); Choose("Add", "Draw", "Lasso"); await Task.Delay(100);
         await Right(strip.Children[^1]); Choose("Move left"); await Task.Delay(100);
         Check(s.FullBar[^2] == "lasso" && s.FullBar[^1] == "eraser", $"tools can be added and moved ({string.Join(" ", s.FullBar.TakeLast(2))})"); await Shot("full-own.png");
-        Click("FullMore"); Choose("Add to this bar", "Back to pens and eraser"); Check(s.FullBar.SequenceEqual(new[] { "pens", "eraser" }), "and put back");
+        Click("FullMore"); Choose("Add to this bar", "Back to the usual tools"); Check(s.FullBar.SequenceEqual(new[] { "undo", "redo", "|", "pens", "eraser" }), "and put back");
         w.SetFull(false); await Task.Delay(600);
         Check(was == (w.WindowState, w.WindowStyle, w.Left, w.Top, w.Width, w.Height) && sideBar.IsVisible && Math.Abs(c.ActualHeight - before) < 1, "leaving fullscreen puts everything back");
 
@@ -861,8 +870,18 @@ internal static class UiTest
     private static async Task Perf(MainWindow w)
     {
         var c = w.Canvas; await Task.Delay(500);
-        // A very full page: 4000 strokes
         var rnd = new Random(1); double z = c.Page!.NextZ();
+        // A page as it is in real life: 400 strokes, on squares
+        c.SetPaper(new Paper(PaperKind.Grid, 5 * Units.Mm)); var few = Enumerable.Range(0, 400).Select(i => (Item)new StrokeItem { Z = z++, Width = 2.2, Points = Enumerable.Range(0, 30).SelectMany(k => new[] { (float)(40 + i % 20 * 40 + k * 1.1), (float)(140 + i / 20 * 60 + Math.Sin(k / 3.0) * 9), .5f }).ToArray() }).ToList(); c.Page.Change([], few); await Task.Delay(500);
+        foreach (var (name, by) in new[] { ("down", new Vector(0, 9)), ("diagonal", new Vector(7, 9)) })
+        {
+            c.ScrollTo(0, 0); await Task.Delay(300); var gaps = new List<double>(); var last = TimeSpan.Zero; int i = 0;
+            EventHandler each = (_, e) => { var now = ((RenderingEventArgs)e).RenderingTime; if (now == last) return; if (last != default) gaps.Add((now - last).TotalMilliseconds); last = now; c.GlideBy(i++ < 50 ? by : -by, true); };
+            CompositionTarget.Rendering += each; await Task.Delay(1700); CompositionTarget.Rendering -= each; gaps.Sort(); int late = gaps.Count(g => g > 25);
+            Console.WriteLine($"usual page, {name}: {1000 / gaps.Average():0.0} fps, {late} of {gaps.Count} pictures late, slowest {gaps[^1]:0} ms"); Check(1000 / gaps.Average() > 50, $"a usual page moves smoothly {name}");
+        }
+        c.Page.Change(few, []); c.SetPaper(new Paper());
+        // A very full page: 4000 strokes
         var many = Enumerable.Range(0, 4000).Select(i => (Item)new StrokeItem
         { Z = z++, Width = 2.2, Points = Enumerable.Range(0, 30).SelectMany(k => new[] { (float)(40 + i % 40 * 22 + k * .5 + rnd.NextDouble()), (float)(1300 + i / 40 * 26 + Math.Sin(k / 3.0) * 7), .5f }).ToArray() }).ToList();
         var add = Stopwatch.StartNew(); c.Page.Change([], many); add.Stop();
@@ -898,6 +917,15 @@ internal static class UiTest
                 Check(1000 / gaps.Average() > 30, $"{kind} {name} is fluid");
             }
         }
+        // Selected ink with a glow around it, diagonally, and everything selected
+        foreach (int count in new[] { 500, 4400 })
+        {
+            c.ZoomTo(1); c.ScrollTo(0, 1300); var pick = Stopwatch.StartNew(); if (count == 500) c.SelectForTest(many.Take(500)); else c.SelectAll(); double chosen = pick.Elapsed.TotalMilliseconds; await Task.Delay(400); var gaps = new List<double>(); var last = TimeSpan.Zero; int i = 0;
+            EventHandler each = (_, e) => { var now = ((RenderingEventArgs)e).RenderingTime; if (now == last) return; if (last != default) gaps.Add((now - last).TotalMilliseconds); last = now; c.GlideBy(new(i < 40 ? 8 : -8, i++ < 40 ? 11 : -11), true); };
+            CompositionTarget.Rendering += each; await Task.Delay(1400); CompositionTarget.Rendering -= each; gaps.Sort();
+            Console.WriteLine($"{count} selected in {chosen:0} ms, then diagonally {1000 / gaps.Average():0} fps, 95% of frames within {gaps[(int)(gaps.Count * .95)]:0} ms"); Check(1000 / gaps.Average() > 30, $"scrolling with {count} selected is fluid");
+        }
+        c.ClearSelection();
         var one = (StrokeItem)many[0]; var g = one.Ink.GetGeometry();
         static int Count(Geometry x) => PathGeometry.CreateFromGeometry(x).Figures.Sum(f => f.Segments.Sum(q => q switch { PolyLineSegment p => p.Points.Count, PolyBezierSegment p => p.Points.Count, _ => 1 }));
         var t = Stopwatch.StartNew(); Geometry o = g; for (int i = 0; i < 200; i++) o = ((StrokeItem)many[i]).Ink.GetGeometry().GetOutlinedPathGeometry(0.03, ToleranceType.Absolute);

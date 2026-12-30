@@ -30,25 +30,37 @@ public partial class NoteCanvas
         base.OnMouseWheel(e);
         e.Handled = true;
         var keys = Keyboard.Modifiers | WheelKeys;
-        double notches = e.Delta / 120.0; bool touch = e.Delta % 120 != 0;
+        double notches = e.Delta / 120.0; bool touch = IsTouch(e.Delta);
         if ((keys & ModifierKeys.Control) != 0) ZoomBy(Math.Pow(1.12, notches), e.GetPosition(this), touch);
         else if ((keys & ModifierKeys.Shift) != 0) Wheel(new Vector(-notches * 90, 0), touch);
         else Wheel(new Vector(0, -notches * 90), touch);
     }
 
     /// <summary>Two fingers sideways on a touchpad, or a wheel that tilts. Positive is to the right.</summary>
-    internal void SideWheel(int delta) => Wheel(new Vector(delta / 120.0 * 90, 0), delta % 120 != 0);
+    internal void SideWheel(int delta) => Wheel(new Vector(delta / 120.0 * 90, 0), IsTouch(delta));
+
+    private long _touched = long.MinValue / 2, _wheeled = long.MinValue / 2;
+    /// <summary>A wheel with clicks sends whole ones, fingers send parts of them. Now and then theirs come out whole too, so it holds for the entire movement.</summary>
+    private bool IsTouch(int delta)
+    {
+        long now = Environment.TickCount64; bool touch = delta % 120 != 0 || now - _touched < 220;
+        if (touch) _touched = now; return touch;
+    }
 
     private double _wentX, _wentY;
-    private int _wheelTime;
+    /// <summary>
+    /// The page goes wherever the fingers go. Fingers that are meant to go straight always stray a little, so the lesser direction
+    /// fades in between about 3 and 10 degrees. Only the last moments count, so the direction can change during one movement.
+    /// </summary>
     private void Wheel(Vector by, bool touch)
     {
-        // Fingers never move perfectly straight. Within one movement, the lesser direction only counts once it is clearly meant.
-        int now = Environment.TickCount;
-        if (now - _wheelTime > 220) _wentX = _wentY = 0;
-        _wheelTime = now; _wentX += Math.Abs(by.X); _wentY += Math.Abs(by.Y);
-        if (by.X != 0 && _wentX < _wentY * 0.6 || by.Y != 0 && _wentY < _wentX * 0.6) return;
-        GlideBy(by, touch);
+        long now = Environment.TickCount64; double fade = Math.Exp(-(now - _wheeled) / 130.0); _wheeled = now;
+        _wentX = _wentX * fade + Math.Abs(by.X); _wentY = _wentY * fade + Math.Abs(by.Y);
+        GlideBy(new(by.X * Share(_wentX, _wentY), by.Y * Share(_wentY, _wentX)), touch);
+    }
+    internal static double Share(double mine, double other)
+    {
+        double t = mine >= other ? 1 : Math.Clamp((mine / other - 0.05) / 0.13, 0, 1); return t * t * (3 - 2 * t);
     }
 
     /// <summary>Moves the view by a distance on screen.</summary>

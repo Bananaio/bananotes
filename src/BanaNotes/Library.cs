@@ -95,10 +95,19 @@ public sealed class Settings
     /// <summary>The own toolbar and the bar in fullscreen (see MainWindow.Bars.cs).</summary>
     public string MyName { get; set; } = "My tools";
     public List<string> MyBar { get; set; } = [];
+    /// <summary>The other bars, and the order of the tabs.</summary>
+    public List<string> DrawBar { get; set; } = ["undo", "redo", "|", "select", "lasso", "hand", "text", "|", "pens", "eraser", "shape", "|", "area", "space", "settings"];
+    public List<string> InsertBar { get; set; } = ["pdf", "picture", "|", "newpage"];
+    public List<string> ViewBar { get; set; } = ["look", "penlook", "pointer", "paper", "|", "notebooks", "full"];
+    public List<string> Tabs { get; set; } = [];
+    /// <summary>Tools, pens and tabs can be dragged to another place.</summary>
+    public bool MoveTools { get; set; } = true;
     public FullTop FullTop { get; set; } = FullTop.Pens;
     /// <summary>Which way A4 sheets are turned for export and print.</summary>
     public SheetTurn SheetTurn { get; set; } = SheetTurn.Portrait;
-    public List<string> FullBar { get; set; } = ["pens", "eraser"];
+    public List<string> FullBar { get; set; } = ["undo", "redo", "|", "pens", "eraser"];
+    /// <summary>What was brought up to date in settings of older versions. 1: undo and redo on the bar in fullscreen.</summary>
+    public int Updated { get; set; }
     /// <summary>Once a pen has been used, the mouse points and selects while the pen writes.</summary>
     public bool PenSeen { get; set; }
     public bool MouseDraws { get; set; }
@@ -114,6 +123,8 @@ public sealed class Settings
     public List<string> LastPointerColors { get; set; } = [];
     /// <summary>The area drawn to select things.</summary>
     public AreaLook Area { get; set; } = new();
+    /// <summary>The stroke being written goes straight to the screen instead of through the window's normal drawing.</summary>
+    public bool FastInk { get; set; } = true;
     public SidebarStyle Sidebar { get; set; } = SidebarStyle.TwoColumns;
     /// <summary>Marks whatever is selected in the menus and lists.</summary>
     public string Accent { get; set; } = "#FFD94D";
@@ -173,6 +184,7 @@ public sealed class Library
         if (Settings.Pens.Count == 0) Settings.Pens = new Settings().Pens;
         if (Settings.LastColors.Count == 0) Settings.LastColors = [.. Settings.OwnColors];
         Settings.OwnColors = [];
+        if (Settings.Updated < 1) { Settings.Updated = 1; if (!Settings.FullBar.Contains("undo") && !Settings.FullBar.Contains("redo")) Settings.FullBar.InsertRange(0, ["undo", "redo", "|"]); }
         if (Settings.CloudBackup) { Settings.CloudBackup = false; if (Settings.BackupTo.Count == 0) Settings.BackupTo.Add("Let's Go Cloud"); }
         foreach (var look in new[] { Settings.DrawPointer, Settings.SelectPointer }) if (look.Shape == PointerShape.Pen) look.Shape = PointerShape.Rhombus;
         bool existed = File.Exists(P("library.json"));

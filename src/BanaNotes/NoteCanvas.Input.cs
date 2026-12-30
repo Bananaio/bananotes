@@ -116,24 +116,24 @@ public sealed partial class NoteCanvas
     {
         StopMotion();
         if (_gesture != Gesture.None) CancelGesture();
-        _penActive = _penNear = true; SawPen(); LastPenPressure = s.Pressure;
+        _penActive = _penNear = true; SawPen(); LastPenPressure = s.Pressure; _guess.Reset(); Learn([s]);
         if (Window.GetWindow(this) is { IsActive: false } w) w.Activate();
         Begin(s, eraser, button, 1);
-        DrawCursor(s.At, eraser);
+        DrawCursor(s.At, eraser); FlushWet();
     }
 
     internal void PenMove(List<PenSample> s)
     {
         if (!_penActive || s.Count == 0) return;
         _lastPen = Environment.TickCount64;
-        LastPenPressure = s[^1].Pressure;
-        Continue(s); DrawCursor(s[^1].At, _gesture == Gesture.Erase);
+        LastPenPressure = s[^1].Pressure; Learn(s);
+        Continue(s); DrawCursor(s[^1].At, _gesture == Gesture.Erase); FlushWet();
     }
 
     internal void PenUp(PenSample s) { if (!_penActive) return; _lastPen = Environment.TickCount64; try { Finish(s); } finally { _penActive = false; } }
     internal void PenCancel() { _penActive = false; CancelGesture(); }
-    internal void PenHover(Point at, bool eraser) { _penNear = true; SawPen(); HoverAt(at); DrawCursor(at, eraser); }
-    internal void PenLeave() { _penNear = false; _penLeft = Mouse.GetPosition(this); DrawCursor(null, false); }
+    internal void PenHover(Point at, bool eraser, double time = 0) { _penNear = true; SawPen(); Learn([new(at, 0) { Time = time }]); HoverAt(at); if (_gesture == Gesture.None) OpenWet(Preset); DrawCursor(at, eraser); FlushWet(); }
+    internal void PenLeave() { _penNear = false; _guess.Reset(); _penLeft = Mouse.GetPosition(this); DrawCursor(null, false); FlushWet(); }
     /// <summary>Where the mouse pointer was when the pen was lifted away, until the mouse moves.</summary>
     private Point? _penLeft;
 
@@ -281,7 +281,7 @@ public sealed partial class NoteCanvas
     {
         var g = _gesture; _gesture = Gesture.None;
         _holdTimer.Stop();
-        ClearLive();
+        ClearLive(); DropWet();
         if (g is Gesture.Move or Gesture.Resize or Gesture.TextWidth or Gesture.Space) ResetPreview();
         if (g == Gesture.Erase) UndoErasePreview();
         _shape = null; _moved = false; _marquee = [];
@@ -315,6 +315,7 @@ public sealed partial class NoteCanvas
         _filtered = s.At; _lastInk = s;
         AddRaw(s.At, s.Pressure);
         _holdAt = s.At; _holdTimer.Stop(); _holdTimer.Start();
+        StartWet(); DrawWet(); if (!_penActive) FlushWet();
         _liveDirty = true;
     }
 
@@ -349,6 +350,7 @@ public sealed partial class NoteCanvas
             }
             AddRaw(_filtered, s.Pressure);
         }
+        DrawWet(); if (!_penActive) FlushWet();
         _liveDirty = true;
     }
 
@@ -373,7 +375,7 @@ public sealed partial class NoteCanvas
         if (d.Length * _zoom < 50) return;
         for (int i = 3; i < _raw.Count; i += 3)
             if (Math.Abs(Vector.CrossProduct(d, new Point(_raw[i], _raw[i + 1]) - a)) / d.Length > d.Length * 0.06) return;
-        SetStraight(b);
+        SetStraight(b); DrawWet(); FlushWet();
     }
 
     private static Point SnapAngle(Point a, Point b)
@@ -387,7 +389,8 @@ public sealed partial class NoteCanvas
     private void OnFrame(object? sender, EventArgs e)
     {
         MoveFrame(((RenderingEventArgs)e!).RenderingTime);
-        if (!_liveDirty || _gesture != Gesture.Ink) return;
+        WetFrame();
+        if (!_liveDirty || _wetInk || _gesture != Gesture.Ink) return;
         _liveDirty = false;
         int n = _raw.Count / 3;
         // Every sample but the newest has its final curve. Finished parts are drawn once and kept.
@@ -406,7 +409,7 @@ public sealed partial class NoteCanvas
             // Built point by point: WPF refuses to make a collection from an empty list, which this is when a stroke starts.
             var pts = new StylusPointCollection(_curve.Count - from + 32);
             for (int i = from; i < _curve.Count; i++) pts.Add(_curve[i]);
-            if (tip) InkMath.AddSegment(_raw, n - 1, n, pts);
+            if (tip) foreach (var p in NewestPiece(SlowLead)) pts.Add(p);
             return new Stroke(pts, _nib);
         }
     }
@@ -427,7 +430,7 @@ public sealed partial class NoteCanvas
         else if (!_straight && (end.At - _filtered).Length > 0.5) AddRaw(end.At, _penActive ? end.Pressure : _raw[^1]);
         var item = new StrokeItem
         { Points = [.. _raw], Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure, Z = _page!.NextZ() };
-        _page.Change([], [item]);
+        EndWet(); _page.Change([], [item]);
         ClearLive();
     }
 
@@ -614,35 +617,52 @@ public sealed partial class NoteCanvas
     private static readonly Brush HaloBrush = Frozen("#FFFFFF"), RingBrush = Frozen("#4A4E45");
 
     /// <summary>False while there is no pointer drawn on the page.</summary>
-    internal bool ShowsPointer => !VisualTreeHelper.GetContentBounds(_cursor).IsEmpty;
+    internal bool ShowsPointer => _slowCursor || _wet?.ShowsPointer == true;
 
-    private void DrawCursor(Point? at, bool eraser)
+    private readonly Dictionary<double, Drawing> _rings = [];
+    private Drawing? _crosshair;
+    private static Drawing TwoLined(Action<DrawingContext, Pen> draw)
     {
-        using var dc = _cursor.RenderOpen();
-        if (at is not { } p) return;
-        if (_pick != null) { DrawLoupe(dc, p); return; }
-        var tool = eraser ? Tool.Eraser : EffectiveTool;
-        void Put(Drawing d) { dc.PushTransform(new TranslateTransform(p.X, p.Y)); dc.DrawDrawing(d); dc.Pop(); }
-        var ring = new Pen(RingBrush, 1.2); ring.Freeze();
-        var halo = new Pen(HaloBrush, 3); halo.Freeze();
-        switch (tool)
+        // A dark line on a light one can be seen on every page.
+        var d = new DrawingGroup();
+        using (var dc = d.Open()) foreach (var pen in new[] { FrozenPen(HaloBrush, 3), FrozenPen(RingBrush, 1.2) }) draw(dc, pen);
+        d.Freeze(); return d;
+    }
+
+    /// <summary>What shows where the pen or mouse is, with its point in 0, 0. Null when Windows draws it, or nothing should show.</summary>
+    private Drawing? CursorPicture(bool eraser)
+    {
+        switch (eraser ? Tool.Eraser : EffectiveTool)
         {
             case Tool.Eraser:
                 double r = Math.Max(3, _library.Settings.EraserSize / 2);
-                dc.DrawEllipse(null, halo, p, r, r); dc.DrawEllipse(null, ring, p, r, r);
-                break;
+                if (!_rings.TryGetValue(r, out var ring)) _rings[r] = ring = TwoLined((dc, pen) => dc.DrawEllipse(null, pen, new(), r, r));
+                return ring;
             case Tool.Pen:
-                if (_penActive && _gesture == Gesture.Ink && LastPenPressure > 0 && DrawLook.HideWhileWriting) return;
-                Put(Pointers.ForDrawing(DrawLook, Preset, _zoom, PaperNow, _gesture == Gesture.Ink));
-                break;
-            case Tool.Select or Tool.Lasso when _crop == null && _penNear && SelectLook.Shape != PointerShape.Windows: Put(Pointers.ForSelecting(SelectLook, PaperNow)); break;
+                if (_penActive && _gesture == Gesture.Ink && LastPenPressure > 0 && DrawLook.HideWhileWriting) return null;
+                return Pointers.ForDrawing(DrawLook, Preset, _zoom, PaperNow, _gesture == Gesture.Ink);
+            case Tool.Select or Tool.Lasso when _crop == null && _penNear && SelectLook.Shape != PointerShape.Windows: return Pointers.ForSelecting(SelectLook, PaperNow);
             default:
-                if (!_penNear) return;
-                foreach (var pen in new[] { halo, ring })
-                {
-                    dc.DrawLine(pen, new(p.X - 9, p.Y), new(p.X + 9, p.Y)); dc.DrawLine(pen, new(p.X, p.Y - 9), new(p.X, p.Y + 9));
-                }
-                break;
+                return !_penNear ? null : _crosshair ??= TwoLined((dc, pen) => { dc.DrawLine(pen, new(-9, 0), new(9, 0)); dc.DrawLine(pen, new(0, -9), new(0, 9)); });
         }
+    }
+
+    private bool _slowCursor;
+    private void DrawCursor(Point? at, bool eraser)
+    {
+        _penAt = _penNear || _penActive ? at : null; _penErases = eraser;
+        var picture = at == null || _pick != null ? null : CursorPicture(eraser);
+        // The pen's pointer takes the fast way and is drawn where the pen is by now. A mouse has a Windows pointer for most tools.
+        bool fast = picture != null && (_penNear || _penActive) && _wet != null
+            && Wet(w => w.Pointer(picture, _toWindow.Transform(Guess(Lead)), _wetDpi));
+        if (fast) _wetDirty = true;
+        else if (_wet?.ShowsPointer == true) { Wet(w => w.Pointer(null, default, 1)); _wetDirty = true; }
+        bool slow = at != null && !fast && (_pick != null || picture != null);
+        if (!slow && !_slowCursor) return;
+        _slowCursor = slow;
+        using var dc = _cursor.RenderOpen();
+        if (!slow) return;
+        if (_pick != null) DrawLoupe(dc, at!.Value);
+        else { dc.PushTransform(new TranslateTransform(at!.Value.X, at.Value.Y)); dc.DrawDrawing(picture); }
     }
 }

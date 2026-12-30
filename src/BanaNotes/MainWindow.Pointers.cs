@@ -28,7 +28,6 @@ public partial class MainWindow
         ("Dots", PenStyle.Dot, "Only the colour: round for pens, long for highlighters"), ("Classic", PenStyle.Classic, "White pens with a coloured band")
     ];
 
-    private void PenLook_Click(object sender, RoutedEventArgs e) => PenLookOptions((UIElement)sender);
     private void PenLookOptions(UIElement near)
     {
         void Set(Action change) => Relook(change, () => PenLookOptions(near));
@@ -66,7 +65,6 @@ public partial class MainWindow
     private enum PointerTab { Drawing, Selecting, Area }
     private PointerTab _pointerTab;
     private UIElement PointerTabs(UIElement near) => Choices([("When drawing", PointerTab.Drawing), ("When selecting", PointerTab.Selecting), ("Selection area", PointerTab.Area)], _pointerTab, v => { _pointerTab = v; PointerOptions(near); });
-    private void Pointer_Click(object sender, RoutedEventArgs e) => PointerOptions((UIElement)sender);
     private void PointerOptions(UIElement near)
     {
         if (_pointerTab == PointerTab.Area) { AreaOptions(near); return; }
@@ -91,7 +89,7 @@ public partial class MainWindow
             }
             else
             {
-                dc.DrawRectangle(Settings.Area.Fill(), Settings.Area.Line(), new Rect(24, 12, wide * 0.62 - 24, tall - 40));
+                Settings.Area.Draw(dc, new Rect(24, 12, wide * 0.62 - 24, tall - 40), Item.ParseColor(Paper().Color));
             }
         }
         var sample = new PointerPicture(Paper, () => Draw(look), Behind) { Height = tall, At = drawing ? new(wide * 0.62, tall / 2) : new(wide * 0.62, tall - 28) };
@@ -131,7 +129,7 @@ public partial class MainWindow
     /// <summary>How the area for selecting looks, and what it selects.</summary>
     private void AreaOptions(UIElement near)
     {
-        var look = Settings.Area; Paper Paper() => Canvas.Page?.Paper ?? new Paper();
+        var look = Settings.Area; Paper Paper() => Canvas.Page?.Paper ?? new Paper(); Color Back() => Item.ParseColor(Paper().Color);
         var pictures = new List<UIElement>();
         void Changed() { SaveList(); foreach (var p in pictures) p.InvalidateVisual(); }
         void Set(Action change) { change(); SaveList(); AreaOptions(near); }
@@ -147,28 +145,57 @@ public partial class MainWindow
         void Example(DrawingContext dc, Size size)
         {
             foreach (var s in things) s.Ink.Draw(dc);
-            dc.DrawRectangle(look.Fill(), look.Line(), area);
+            look.Draw(dc, area, Back());
             foreach (var s in things) if (AreaLook.Takes(look.Frame, area, s)) dc.DrawRectangle(look.Mark(), look.Line(), Rect.Inflate(s.Bounds, 2, 2));
         }
-        var sample = new PointerPicture(Paper, () => new DrawingGroup(), Example) { Height = tall }; pictures.Add(sample);
-        var frame = new Border { Child = sample, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7) }; frame.SetResourceReference(Border.BorderBrushProperty, "Line");
-
-        UIElement Small(AreaStyle style)
+        // What it looks like once something is selected.
+        void Done(DrawingContext dc, Size size)
         {
-            var l = new AreaLook { Style = style }; var ink = Wave(8, 22, 40, 4);
-            return new PointerPicture(Paper, () => new DrawingGroup(), (dc, _) => { ink.Ink.Draw(dc); dc.DrawRectangle(l.Fill(), l.Line(), new Rect(16.5, 7.5, 44, 27)); }) { Width = 68, Height = 42 };
+            var s = Wave(34, 26, wide - 76, 7);
+            if (look.GlowNow) { var a = s.Ink.DrawingAttributes.Clone(); a.Color = look.GlowOn(Back()); a.Width += 6; a.Height += 6; s.Ink.Draw(dc, a); }
+            s.Ink.Draw(dc); var r = Rect.Inflate(s.Bounds, 6, 6); look.DrawFrame(dc, r, Back()); foreach (var p in new[] { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft }) look.DrawGrip(dc, p);
         }
-        void Style(AreaStyle s) => Set(() => { look.Style = s; look.Color = ""; look.Transparency = null; });
+        Border Framed(Action<DrawingContext, Size> draw, double height)
+        {
+            var sample = new PointerPicture(Paper, () => new DrawingGroup(), draw) { Height = height }; pictures.Add(sample);
+            var frame = new Border { Child = sample, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7) }; frame.SetResourceReference(Border.BorderBrushProperty, "Line"); return frame;
+        }
+
+        PointerPicture Small(AreaLook l, bool grips = false) => new(Paper, () => new DrawingGroup(), (dc, _) =>
+        {
+            var r = new Rect(8.5, 7.5, 45, 25);
+            if (grips) { l.DrawFrame(dc, r, Back()); foreach (var p in new[] { r.TopLeft, r.TopRight, r.BottomRight, r.BottomLeft }) l.DrawGrip(dc, p); } else l.Draw(dc, r, Back());
+        }) { Width = 62, Height = 40 };
+        void Style(AreaStyle s) => Set(() => { look.Style = s; look.Color = ""; look.Transparency = null; look.Fill = null; look.Rim = null; look.Corners = null; look.Grips = null; look.Glow = null; });
+        UIElement Four(IEnumerable<Tile> tiles) { var g = Tiles(tiles); g.Rows = 0; g.Columns = 4; return g; }
         UIElement Rule(Take now, Action<Take> set) => Choices([("Touched", Take.Touched), ("Half inside", Take.Half), ("Fully inside", Take.Whole)], now, v => { set(v); Changed(); });
-        ShowOptions(near, PointerTabs(near), Spaced(frame),
-            Head("Look"), Tiles([MakeTile("OneNote", "A light grey veil with a grey line, like OneNote", look.Style == AreaStyle.OneNote, Small(AreaStyle.OneNote), () => Style(AreaStyle.OneNote)),
-                MakeTile("Blue", "One colour for the line and the area", look.Style == AreaStyle.Blue, Small(AreaStyle.Blue), () => Style(AreaStyle.Blue))]),
+        ShowOptions(near, PointerTabs(near), Spaced(Framed(Example, tall)), Spaced(Framed(Done, 52)),
+            Head("Look"), Four(Enum.GetValues<AreaStyle>().Select(k => (k, u: AreaLook.Styles[(int)k])).Select(x => MakeTile(x.u.Name, x.u.Tip, look.Style == x.k, Small(new AreaLook { Style = x.k }), () => Style(x.k)))),
+            Head("Texture"), Four(AreaFills.Select(x => MakeTile(x.name, x.tip, look.FillNow == x.fill, Small(look.With(l => { l.Fill = x.fill; l.Transparency = Math.Min(look.Clear(), 85); })), () => Set(() => look.Fill = x.fill)))),
             Head("Transparency"), Number(AreaSteps, 1, "%", "Transparency of the area", look.Clear(), [0, 25, 50, 75, 90, 100], v => { look.Transparency = v; Changed(); }, "area"),
+            Head("Rim"), Four(AreaRims.Select(x => MakeTile(x.name, x.tip, look.RimNow == x.rim, Small(look.With(l => l.Rim = x.rim)), () => Set(() => look.Rim = x.rim)))),
+            Head("Corners"), Four(AreaCornerKinds.Select(x => MakeTile(x.name, x.tip, look.CornersNow == x.corners, Small(look.With(l => l.Corners = x.corners)), () => Set(() => look.Corners = x.corners)))),
+            Head("Points for changing the size"), Four(AreaGripKinds.Select(x => MakeTile(x.name, x.tip, look.GripsNow == x.grips, Small(look.With(l => l.Grips = x.grips), true), () => Set(() => look.Grips = x.grips)))),
+            Head("Glow around selected ink"), Choices([("Show", true), ("Hide", false)], look.GlowNow, v => Set(() => look.Glow = v)),
+            Head("Colour"), Palette([Presets.Main, Presets.Bright], look.Color, c => { look.Color = c; Changed(); }, Settings.LastPointerColors, () => { look.Color = ""; Changed(); }, "Same as the look"),
             Head("The frame selects what is"), Rule(look.Frame, v => look.Frame = v),
             Head("The lasso selects what is"), Rule(look.Lasso, v => look.Lasso = v),
-            Note("PDF pages always have to be completely inside, so you can select what you wrote on them."),
-            Head("Colour"), Palette([Presets.Main], look.Color, c => { look.Color = c; Changed(); }, Settings.LastPointerColors, () => { look.Color = ""; Changed(); }, "Same as the look"));
+            Note("PDF pages always have to be completely inside, so you can select what you wrote on them."));
     }
+    private static readonly (string name, AreaFill fill, string tip)[] AreaFills =
+    [
+        ("Plain", AreaFill.Plain, "One even colour"), ("Stripes", AreaFill.Stripes, "Slanted lines"), ("Dots", AreaFill.Dots, "Small dots"), ("Grid", AreaFill.Grid, "Small squares"),
+        ("Hatch", AreaFill.Hatch, "Slanted lines that cross"), ("Checks", AreaFill.Checks, "Like a chessboard"), ("Waves", AreaFill.Waves, "Wavy lines"), ("None", AreaFill.None, "Only the rim")
+    ];
+    private static readonly (string name, AreaRim rim, string tip)[] AreaRims =
+    [
+        ("Classic", AreaRim.Classic, "A fine line while you draw it, dashes once something is selected"), ("Thin", AreaRim.Thin, "A fine line"), ("Thick", AreaRim.Thick, "A thick line"), ("Dashed", AreaRim.Dashed, "Dashes"),
+        ("Dotted", AreaRim.Dotted, "Round dots"), ("Stitched", AreaRim.Stitched, "Long and short dashes"), ("Double", AreaRim.Double, "Two lines with white between them"), ("None", AreaRim.None, "No line")
+    ];
+    private static readonly (string name, AreaCorners corners, string tip)[] AreaCornerKinds =
+        [("Square", AreaCorners.Square, "Straight corners"), ("Round", AreaCorners.Round, "Round corners"), ("Cut", AreaCorners.Cut, "Corners cut off"), ("Open", AreaCorners.Brackets, "A line only at the corners")];
+    private static readonly (string name, AreaGrips grips, string tip)[] AreaGripKinds =
+        [("Circles", AreaGrips.Round, "White circles"), ("Squares", AreaGrips.Square, "White squares, like OneNote"), ("Diamonds", AreaGrips.Diamond, "White diamonds"), ("Filled", AreaGrips.Filled, "In the colour of the rim")];
     private static readonly double[] AreaSteps = [.. Enumerable.Range(0, 21).Select(i => i * 5.0)];
 
     /// <summary>The arrow of Windows, for its picture in the menu.</summary>

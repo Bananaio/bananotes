@@ -6,7 +6,7 @@
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
 
     <!-- Medium and large: tabs above the tools. Small: both in one row (see LayBars). -->
-    <Border x:Name="Toolbar" Background="{DynamicResource Bar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource BarPad}">
+    <Border x:Name="Toolbar" ContextMenuOpening="Bar_Menu" Background="{DynamicResource Bar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource BarPad}">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -18,55 +18,30 @@
           <l:IconButton x:Name="ViewTab" Style="{StaticResource Tab}" Label="View" ToolTip="Appearance, paper and fullscreen" Click="Tab_Click"/>
           <l:IconButton x:Name="MyTab" Style="{StaticResource Tab}" Label="My tools" ToolTip="Your own toolbar (beta). Right-click to rename it or add to it" Click="Tab_Click" ContextMenuOpening="MyTab_Menu"/>
         </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+        <StackPanel x:Name="Corner" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
           <l:IconButton x:Name="UndoButton" Icon="undo" ToolTip="Undo (Ctrl+Z)" Height="{DynamicResource TabHeight}" Click="Undo_Click"/>
           <l:IconButton x:Name="RedoButton" Icon="redo" ToolTip="Redo (Ctrl+Y)" Height="{DynamicResource TabHeight}" Click="Redo_Click"/>
           <l:IconButton x:Name="MoreButton" Icon="more" ToolTip="What to show at the top" Height="{DynamicResource TabHeight}" Visibility="Collapsed" Click="FullTools_Click"/>
           <l:IconButton x:Name="FullButton" Icon="full" ToolTip="Fullscreen (F11)" Height="{DynamicResource TabHeight}" Click="Full_Click"/>
         </StackPanel>
         <Grid x:Name="Tools">
-          <WrapPanel x:Name="DrawTools">
-            <l:IconButton x:Name="SelectButton" Icon="select" Tag="Select" ToolTip="Select and move (V)" Click="Tool_Click"/>
-            <l:IconButton x:Name="LassoButton" Icon="lasso" Tag="Lasso" ToolTip="Lasso: circle ink to select it (L)" Click="Tool_Click"/>
-            <l:IconButton x:Name="HandButton" Icon="hand" Tag="Hand" ToolTip="Move around the page (H, or hold Space)" Click="Tool_Click"/>
-            <l:IconButton x:Name="TextButton" Icon="text" Tag="Text" ToolTip="Type text (T). Click again for size and colour" Click="Tool_Click"/>
-            <Border Width="1" Height="{DynamicResource Glyph}" Background="{DynamicResource Line}" Margin="{DynamicResource Divider}"/>
-            <StackPanel x:Name="Pens" Orientation="Horizontal"/>
-            <l:IconButton x:Name="EraserButton" Icon="eraser" Tag="Eraser" ToolTip="Eraser (E). Click again for options" Margin="5,0,0,0" Click="Tool_Click"/>
-            <l:IconButton x:Name="ShapeButton" Icon="Line" Tag="Shape" ToolTip="Lines and shapes (S). Click again to choose" Click="Tool_Click"/>
-            <Border Width="1" Height="{DynamicResource Glyph}" Background="{DynamicResource Line}" Margin="{DynamicResource Divider}"/>
-            <l:IconButton x:Name="AreaButton" Icon="area" Label="Copy area" Tag="CopyArea" ToolTip="Drag a frame over part of a PDF or picture to copy just that (A)" Click="Tool_Click"/>
-            <l:IconButton x:Name="SpaceButton" Icon="space" Label="Make room" Tag="Space" ToolTip="Drag down to make room, or up to close a gap (I)" Click="Tool_Click"/>
-            <l:IconButton x:Name="SettingsButton" Icon="settings" Label="Pen settings" ToolTip="Pressure, pen button and mouse" Click="Settings_Click"/>
-          </WrapPanel>
-          <WrapPanel x:Name="InsertTools">
-            <l:IconButton x:Name="PdfButton" Icon="pdf" Label="PDF" ToolTip="Insert a PDF into this page" Click="InsertPdf_Click"/>
-            <l:IconButton x:Name="PictureButton" Icon="picture" Label="Picture" ToolTip="Insert a picture" Click="InsertPicture_Click"/>
-            <Border Width="1" Height="{DynamicResource Glyph}" Background="{DynamicResource Line}" Margin="{DynamicResource Divider}"/>
-            <l:IconButton x:Name="InsertPageButton" Icon="plus" Label="New page" ToolTip="New page (Ctrl+N)" Click="NewPage_Click"/>
-          </WrapPanel>
-          <WrapPanel x:Name="ViewTools">
-            <l:IconButton x:Name="LookButton" Icon="palette" Label="Appearance" ToolTip="Colours, spacing and layout of the app" Click="Look_Click"/>
-            <l:IconButton x:Name="PenLookButton" Icon="pen" Label="Pen style" ToolTip="How pens and highlighters look in the toolbar" Click="PenLook_Click"/>
-            <l:IconButton x:Name="PointerButton" Icon="pointer" Label="Pointer" ToolTip="The shape that follows your pen or mouse" Click="Pointer_Click"/>
-            <l:IconButton x:Name="PaperButton" Icon="paper" Label="Paper" ToolTip="Lines, squares, sizes and colours for this page" Click="Paper_Click"/>
-            <Border Width="1" Height="{DynamicResource Glyph}" Background="{DynamicResource Line}" Margin="{DynamicResource Divider}"/>
-            <l:IconButton x:Name="SideButton" Icon="sidebar" Label="Notebooks" ToolTip="Show or hide notebooks (F9)" Click="Sidebar_Click"/>
-            <l:IconButton x:Name="FullButton2" Icon="full" Label="Fullscreen" ToolTip="Only the page (F11)" Click="Full_Click"/>
-          </WrapPanel>
-          <WrapPanel x:Name="MyTools" Background="Transparent" ContextMenuOpening="Bar_Menu"/>
+          <!-- Filled in MainWindow.Bars.cs, because everything on them can be moved, removed and added. -->
+          <WrapPanel x:Name="DrawTools"/>
+          <WrapPanel x:Name="InsertTools"/>
+          <WrapPanel x:Name="ViewTools"/>
+          <WrapPanel x:Name="MyTools"/>
         </Grid>
       </Grid>
     </Border>
 
     <!-- Fullscreen: only the pens and tools chosen for it. -->
-    <Border x:Name="FullTopBar" Background="{DynamicResource Bar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource BarPad}" Visibility="Collapsed">
+    <Border x:Name="FullTopBar" ContextMenuOpening="Bar_Menu" Background="{DynamicResource Bar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{DynamicResource BarPad}" Visibility="Collapsed">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
           <l:IconButton x:Name="FullMore" Icon="more" ToolTip="What to show at the top" Click="FullTools_Click"/>
           <l:IconButton Icon="unfull" ToolTip="Leave fullscreen (F11 or Esc)" Click="Full_Click"/>
         </StackPanel>
-        <Grid Background="Transparent" x:Name="FullStripArea" ContextMenuOpening="Bar_Menu"><WrapPanel x:Name="FullStrip" HorizontalAlignment="Center"/></Grid>
+        <Grid Background="Transparent" x:Name="FullStripArea"><WrapPanel x:Name="FullStrip" HorizontalAlignment="Center"/></Grid>
       </DockPanel>
     </Border>
 
@@ -149,7 +124,7 @@
         <Canvas x:Name="Floating" ClipToBounds="True">
           <Border x:Name="SelectionBar" Style="{StaticResource Card}" Visibility="Collapsed"><StackPanel x:Name="SelectionTools" Orientation="Horizontal"/></Border>
         </Canvas>
-        <Border Style="{StaticResource Card}" Padding="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,12">
+        <Border x:Name="ZoomCard" Style="{StaticResource Card}" Padding="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,12">
           <StackPanel Orientation="Horizontal">
             <l:IconButton Icon="minus" ToolTip="Zoom out (Ctrl+-)" Height="{DynamicResource ControlSmall}" MinWidth="{DynamicResource ControlSmall}" Click="ZoomOut_Click"/>
             <l:IconButton x:Name="ZoomLabel" Label="100%" ToolTip="Back to 100% (Ctrl+0)" Height="{DynamicResource ControlSmall}" MinWidth="54" Click="ZoomReset_Click"/>

@@ -7,7 +7,11 @@ using System.Windows.Media;
 namespace BanaNotes;
 
 /// <summary>One reading from a pen or mouse, in canvas coordinates.</summary>
-public readonly record struct PenSample(Point At, float Pressure);
+public readonly record struct PenSample(Point At, float Pressure)
+{
+    /// <summary>When it was made, in milliseconds. 0 when that isn't known.</summary>
+    public double Time { get; init; }
+}
 
 /// <summary>
 /// Reads pens through Windows Ink (WM_POINTER). This gives every reading the tablet made, pressure,
@@ -16,7 +20,7 @@ public readonly record struct PenSample(Point At, float Pressure);
 /// </summary>
 internal sealed class PenInput
 {
-    private const int WM_POINTERUPDATE = 0x245, WM_POINTERDOWN = 0x246, WM_POINTERUP = 0x247, WM_POINTERLEAVE = 0x24A, WM_POINTERCAPTURECHANGED = 0x24C, WM_MOUSEWHEEL = 0x20A, WM_MOUSEHWHEEL = 0x20E, WM_SETCURSOR = 0x20;
+    private const int WM_POINTERUPDATE = 0x245, WM_POINTERDOWN = 0x246, WM_POINTERUP = 0x247, WM_POINTERLEAVE = 0x24A, WM_POINTERCAPTURECHANGED = 0x24C, WM_MOUSEWHEEL = 0x20A, WM_MOUSEHWHEEL = 0x20E, WM_SETCURSOR = 0x20, WM_TABLET_QUERYSYSTEMGESTURESTATUS = 0x2CC;
     private const int PT_PEN = 3, INCONTACT = 4, CANCELED = 0x8000;
     private const int BARREL = 1, INVERTED = 2, ERASER = 4, HAS_PRESSURE = 1;
 
@@ -43,11 +47,13 @@ internal sealed class PenInput
     private readonly NoteCanvas _canvas;
     private readonly HwndSource _source;
     private uint? _down;
+    /// <summary>Asks whether a long press at a place on the screen is meant for moving something, not as a right-click.</summary>
+    public Func<Point, bool>? HoldMeansMove { get; init; }
     private bool _hovering;
 
     public PenInput(NoteCanvas canvas, HwndSource source)
     {
-        _canvas = canvas; _source = source;
+        _canvas = canvas; _source = source; canvas.WetWindow = source.Handle;
         source.AddHook(Hook);
     }
 
@@ -67,6 +73,12 @@ internal sealed class PenInput
             if (!Over(hwnd, new POINT { X = (short)(at2 & 0xFFFF), Y = (short)(at2 >> 16 & 0xFFFF) }, true)) return 0;
             _canvas.SideWheel((short)(wParam.ToInt64() >> 16 & 0xFFFF)); handled = true;
             return 0;
+        }
+        if (msg == WM_TABLET_QUERYSYSTEMGESTURESTATUS)
+        {
+            long where = lParam.ToInt64();
+            if (HoldMeansMove?.Invoke(new Point((short)(where & 0xFFFF), (short)(where >> 16 & 0xFFFF))) != true) return 0;
+            handled = true; return 0x10001; // No long press and no flicks.
         }
         if (msg == WM_SETCURSOR)
         {
@@ -112,9 +124,9 @@ internal sealed class PenInput
         if (msg == WM_POINTERDOWN)
         {
             _down = id;
-            _canvas.PenDown(new(at, Pressure(now)), eraser, button);
+            _canvas.PenDown(Sample(now, toCanvas.Value, hwnd), eraser, button);
         }
-        else if (msg == WM_POINTERUPDATE) _canvas.PenHover(at, eraser);
+        else if (msg == WM_POINTERUPDATE) _canvas.PenHover(at, eraser, Time(now));
         HidePointer(now);
         handled = true;
         return 0;
@@ -132,6 +144,9 @@ internal sealed class PenInput
 
     private static float Pressure(in PenInfo i) => (i.PenMask & HAS_PRESSURE) != 0 ? Math.Clamp(i.Pressure / 1024f, 0, 1) : 0.5f;
 
+    private static double Time(in PenInfo i) => i.Counter * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    private static PenSample Sample(in PenInfo i, Matrix toCanvas, IntPtr hwnd) => new(Position(i, toCanvas, hwnd), Pressure(i)) { Time = Time(i) };
+
     /// <summary>Windows bundles readings that arrive between two messages. All of them are used, oldest first.</summary>
     private List<PenSample> History(uint id, PenInfo now, Matrix toCanvas, IntPtr hwnd)
     {
@@ -142,11 +157,11 @@ internal sealed class PenInput
             var all = new PenInfo[n];
             if (GetPointerPenInfoHistory(id, ref n, all))
             {
-                for (int i = (int)Math.Min(n, all.Length) - 1; i >= 0; i--) list.Add(new(Position(all[i], toCanvas, hwnd), Pressure(all[i])));
+                for (int i = (int)Math.Min(n, all.Length) - 1; i >= 0; i--) list.Add(Sample(all[i], toCanvas, hwnd));
                 return list;
             }
         }
-        list.Add(new(Position(now, toCanvas, hwnd), Pressure(now)));
+        list.Add(Sample(now, toCanvas, hwnd));
         return list;
     }
 

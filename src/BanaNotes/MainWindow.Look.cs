@@ -20,6 +20,7 @@ public partial class MainWindow
             tab.On = tab == MyTab ? name == "My" : tab.Label == name;
             tools.Visibility = tab.On ? Visibility.Visible : Visibility.Collapsed;
         }
+        ShowCorner();
     }
 
     // ---- appearance ----------------------------------------------------------------------
@@ -44,7 +45,6 @@ public partial class MainWindow
         Dispatcher.BeginInvoke(() => { if (!Options.IsOpen) show(); Options.HorizontalOffset += 0.1; Options.HorizontalOffset -= 0.1; }, DispatcherPriority.ContextIdle);
     }
 
-    private void Look_Click(object sender, RoutedEventArgs e) => LookOptions((UIElement)sender);
     private void LookOptions(UIElement near)
     {
         void Set(Action change) => Relook(change, () => LookOptions(near));
@@ -113,7 +113,8 @@ public partial class MainWindow
         SectionColumn.Width = one ? new GridLength(1, GridUnitType.Star) : new GridLength(Look.Size(tight ? 185 : 225, tight ? 158 : 205, 138));
         PageColumnWidth.Width = one ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         SearchHint.Text = SideWidth < 230 ? "Search" : "Search notes and PDFs";
-        SideButton.On = _sideOpen; SideQuick.Visibility = _sideOpen ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var (b, e) in ToolButtons) if (e.Key == "notebooks") b.On = _sideOpen;
+        SideQuick.Visibility = _sideOpen ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>Puts the list of pages in its own column, or under the open section.</summary>
@@ -146,7 +147,7 @@ public partial class MainWindow
     {
         static Visibility When(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
         Toolbar.Visibility = When(!_full || Settings.FullTop == FullTop.All); FullTopBar.Visibility = When(_full && Settings.FullTop == FullTop.Pens);
-        FullBar.Visibility = When(_full && Settings.FullTop == FullTop.Nothing); MoreButton.Visibility = When(_full);
+        FullBar.Visibility = When(_full && Settings.FullTop == FullTop.Nothing); MoreButton.Visibility = When(_full); ShowCorner();
     }
 
     private void FullTools_Click(object sender, RoutedEventArgs e)
@@ -157,7 +158,7 @@ public partial class MainWindow
             return i;
         }
         var items = new List<object> { Way("Pens and chosen tools", FullTop.Pens), Way("All tools", FullTop.All), Way("Nothing", FullTop.Nothing) };
-        if (Settings.FullTop == FullTop.Pens) { items.Add(new Separator()); items.Add(Pick("Add to this bar", null, Sign("plus"), true, AddItems(Settings.FullBar))); }
+        if (Settings.FullTop == FullTop.Pens) { items.Add(new Separator()); items.Add(Pick("Add to this bar", null, Sign("plus"), true, AddItems(AllBars[4]))); items.Add(SettingsItem((UIElement)sender)); }
         ShowMenu(items);
     }
 
@@ -167,7 +168,8 @@ public partial class MainWindow
         if (_full == on) return;
         Options.IsOpen = false; CloseFile();
         if (on) { _stateBefore = WindowState; _sideBefore = _sideOpen; }
-        FullButton.Icon = FullButton2.Icon = on ? "unfull" : "full"; FullButton.ToolTip = on ? "Leave fullscreen (F11 or Esc)" : "Fullscreen (F11)";
+        FullButton.Icon = on ? "unfull" : "full"; foreach (var (b, e) in ToolButtons) if (e.Key == "full") b.Icon = FullButton.Icon;
+        FullButton.ToolTip = on ? "Leave fullscreen (F11 or Esc)" : "Fullscreen (F11)";
         _full = on; _sideOpen = !on && _sideBefore;
         ShowTop();
         // A maximised window keeps clear of the taskbar unless it is maximised again without its frame.

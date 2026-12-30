@@ -31,7 +31,9 @@ The window has its own tests. Build first, then use `$t = ".\tests\BanaNotes.Tes
 | `& $t --looks SHOTS --library TEMP` | Everything that works without a pointer, about a minute. Writes screenshots. Uses the clipboard |
 | `& $t --ui SHOTS --library TEMP` | A simulated pressure pen. **Moves the real pointer**, so nobody may use the PC meanwhile |
 | `& $t --pages SHOTS --library TEMP` | The list of pages, with the real pointer |
-| `& $t --perf --library TEMP` | Speed with thousands of strokes |
+| `& $t --bars SHOTS --library TEMP` | Moving tools by holding them, scrolling in all directions, looks of selections. With the real pointer |
+| `& $t --lag --library TEMP` | How far the ink is behind the pen on screen, and whether the fast ink matches the finished one. With the real pointer |
+| `& $t --perf --library TEMP` | Speed on a usual page and with thousands of strokes |
 | `python tests\agent_check.py dist\BanaNotes TEMP` | The packaged agent tool while the window starts, is open and closes |
 
 Use a new, empty TEMP folder each time. The last line says how many checks failed. For a change on screen, look at the screenshots too.
@@ -44,6 +46,8 @@ Use a new, empty TEMP folder each time. The last line says how many checks faile
 | `PageDoc.cs` | An open page. Every edit goes through `Change(removed, added)`, which gives undo and saving for free |
 | `Library.cs` | The files, the list of pages, the search. Every file is written beside the old one and then swapped |
 | `NoteCanvas*.cs` | The page on screen: drawing, input, editing |
+| `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written: Direct2D on a layer above the window, ahead of WPF by about two pictures. WPF draws it instead if that fails or `Settings.FastInk` is off |
+| `MainWindow.Bars.cs`, `.Arrange.cs` | Every bar is a list of names in the settings. Dragging changes that list |
 | `PenInput.cs` | The pen, straight from Windows. WPF's own pen input is turned off in the project file |
 | `MainWindow*.cs` | The window. One file for each area, such as `.File`, `.Pages`, `.Backup`, `.Agents` |
 | `Agents.cs`, `src/BanaNotes.Agent` | What agents may do, the pipe to the open window, and the tool with MCP |
