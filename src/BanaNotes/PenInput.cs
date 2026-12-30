@@ -53,12 +53,18 @@ internal sealed class PenInput
 
     public PenInput(NoteCanvas canvas, HwndSource source)
     {
-        _canvas = canvas; _source = source; canvas.WetWindow = source.Handle;
+        _canvas = canvas; _source = source; canvas.WetWindow = source.Handle; canvas.OpenFingers(source.Handle);
         source.AddHook(Hook);
     }
 
     private IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        if (msg == Fingers.DM_POINTERHITTEST)
+        {
+            long spot = lParam.ToInt64();
+            if (Over(hwnd, new POINT { X = (short)(spot & 0xFFFF), Y = (short)(spot >> 16 & 0xFFFF) }, true)) _canvas.TakeFingers((uint)(wParam.ToInt64() & 0xFFFF));
+            return 0;
+        }
         if (msg == WM_MOUSEWHEEL)
         {
             // WPF handles this one itself, but doesn't pass on that a pinch counts as Ctrl.

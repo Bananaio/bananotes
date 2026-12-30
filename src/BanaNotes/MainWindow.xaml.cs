@@ -73,7 +73,7 @@ public partial class MainWindow : Window
         OpenFirstPage(); ApplyLook(); ClearOldSheets(); StartBackups(); ListenToAgents();
         Task.Run(() => { try { _library.IndexMissingPages(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } });
         Loaded += (_, _) => { Canvas.Focus(); if (Settings.PenSeen) Dispatcher.BeginInvoke(() => Canvas.OpenWet(), DispatcherPriority.ApplicationIdle); };
-        Closed += (_, _) => Canvas.CloseWet();
+        Closed += (_, _) => { Canvas.CloseWet(); Canvas.CloseFingers(); };
     }
 
     private void PlaceWindow()
@@ -603,14 +603,23 @@ public partial class MainWindow : Window
     private void PenSettings(UIElement near)
     {
         var pen = Canvas.LastPenPressure is { } p ? $"Pen detected. Last pressure: {p:P0}." : "No pen seen yet. Move your pen over the page. If only the mouse pointer moves, turn on Windows Ink in your tablet's settings.";
+        // Between two directions there has to be room for lines that go neither way.
+        double every = Settings.HoldAngles, most = every / 4; double[] steps = [.. HoldSteps.Where(s => s <= most)]; bool holds = every > 0 && steps.Length > 0;
+        double strength = holds ? Math.Clamp(Settings.HoldStrength, steps[0], steps[^1]) : 0;
+        var hold = holds ? new StackPanel { Children = {
+            Head("How strongly"), Number(steps, 1, "°", "How strongly lines are held", strength, [.. new double[] { 1, 2, 3, 5, 8, 10, 15, 20 }.Where(s => s <= most)], v => { Settings.HoldStrength = v; }, "hold") } } : new StackPanel();
         ShowOptions(near,
             Head("Pressure needed for thick lines", true), Choices([("Light", 0.65), ("Normal", 1.0), ("Firm", 1.6)], Settings.PressureCurve, v => Settings.PressureCurve = v),
             Head("Button on the side of the pen"), Choices([("Lasso", PenButton.Lasso), ("Eraser", PenButton.Eraser), ("Move page", PenButton.Pan)], Settings.PenButton, v => Settings.PenButton = v),
             Head("While a pen or the eraser is chosen, the mouse"), Choices([("Points and selects", false), ("Draws too", true)], Settings.MouseDraws, v => { Settings.MouseDraws = v; }),
+            Head("Hold straight lines at every"), Choices([("90°", 90.0), ("45°", 45.0), ("30°", 30.0), ("15°", 15.0), ("Off", 0.0)], Settings.HoldAngles, v => { Settings.HoldAngles = v; SaveList(); PenSettings(near); }), hold,
+            Note(holds ? "When you keep the pen still to make a line straight." : "Lines made straight by keeping the pen still go exactly where the pen is."),
             Head("Ink while you write"), Choices([("Right away", true), ("Normal", false)], Settings.FastInk, v => { Settings.FastInk = v; SaveList(); }),
-            Note("Right away draws straight to the screen, so the ink stays at the tip. Choose Normal if anything flickers while you write."),
+            Note("Choose Normal if anything flickers while you write."),
             Note(pen));
     }
+
+    private static readonly double[] HoldSteps = [.. Enumerable.Range(1, 40).Select(i => i * 0.5)];
 
     private void OpenBin()
     {

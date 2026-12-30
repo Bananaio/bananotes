@@ -167,6 +167,30 @@ internal static class LagTest
         finally { stop = true; SelectObject(mem, old); DeleteObject(dib); DeleteDC(mem); ReleaseDC(0, screen); DestroySyntheticPointerDevice(device); }
     }
 
+    /// <summary>How another program moves its page under two simulated fingers: --panat WINDOW_TITLE X Y WIDTH HEIGHT. Inside that part of the screen there have to be level black lines on white that end inside it on the right.</summary>
+    public static int Pan(string title, int x, int y, int w, int h)
+    {
+        var window = FindWindow(null, title); if (window == 0) { Console.WriteLine("No window with this title."); return 1; }
+        timeBeginPeriod(1); using var pad = new Touchpad(); if (!pad.Works) return 1; var screen = GetDC(0); var mem = CreateCompatibleDC(screen); int most = Math.Max(w, h);
+        var tall = new Header { Size = 40, W = 1, H = -h, Planes = 1, Bits = 32 }; var wide = new Header { Size = 40, W = w, H = -1, Planes = 1, Bits = 32 }; var a = CreateDIBSection(screen, ref tall, 0, out var pa, 0, 0); var b = CreateDIBSection(screen, ref wide, 0, out var pb, 0, 0); var first = SelectObject(mem, a);
+        var col = new int[h]; var row = new int[w]; bool Dark(int c) => (c & 255) < 110 && (c >> 8 & 255) < 110;
+        (int x, int y) Look()
+        {
+            SelectObject(mem, a); BitBlt(mem, 0, 0, 1, h, screen, x + 40, y, 0x00CC0020); Marshal.Copy(pa, col, 0, h); int down = Array.FindLastIndex(col, Dark); if (down < 0) return (-1, -1);
+            SelectObject(mem, b); BitBlt(mem, 0, 0, w, 1, screen, x, y + down - 5, 0x00CC0020); Marshal.Copy(pb, row, 0, w); return (Array.FindLastIndex(row, Dark), down);
+        }
+        SetCursorPos(x + w / 2, y + h / 2); Thread.Sleep(300); if (GetAncestor(WindowFromPoint(new POINT { X = x + w / 2, Y = y + h / 2 }), 2) != window) { Console.WriteLine("covered"); return 1; }
+        foreach (var (name, dx, dy, ms, rest) in new[] { ("up", 0.0, -14.0, 260.0, 120.0), ("left", -20, 0, 260, 120), ("45", -12, -12, 260, 120), ("24", -18, -8, 260, 120), ("66", -6, -13, 260, 120), ("slow", -10, -8, 900, 120), ("thrown", -8, -5, 120, 0) })
+        {
+            pad.Swipe(20, 24, 200).Wait(); Thread.Sleep(900); pad.Swipe(20, 24, 200).Wait(); Thread.Sleep(1300); var from = Look(); var seen = new List<(double t, int x, int y)>(); bool stop = false; var clock = Stopwatch.StartNew(); double end = 0;
+            var film = new Thread(() => { while (!Volatile.Read(ref stop)) { var p = Look(); if (seen.Count == 0 || seen[^1].x != p.x || seen[^1].y != p.y) seen.Add((clock.Elapsed.TotalMilliseconds, p.x, p.y)); Thread.Sleep(1); } }); film.Start();
+            pad.Swipe(dx, dy, ms, rest).Wait(); end = clock.Elapsed.TotalMilliseconds; Thread.Sleep(1600); stop = true; film.Join(); var to = seen[^1];
+            Console.WriteLine($"{name,-7} {to.x - from.x,5},{to.y - from.y,5} px, {seen.Count - 1} pictures, first after {(seen.Count > 1 ? seen[1].t : 0):0} ms, fingers lifted at {end:0}, still at {to.t:0}: {string.Join(" ", seen.Zip(seen.Skip(1), (p, q) => $"{p.x - q.x},{p.y - q.y}").Take(45))}");
+        }
+        SelectObject(mem, first); DeleteObject(a); DeleteObject(b); DeleteDC(mem); ReleaseDC(0, screen); return 0;
+    }
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+
     public static int Other(string title, int x, int y, int width, double speed)
     {
         var h = FindWindow(null, title); if (h == 0) { Console.WriteLine("No window with this title."); return 1; }

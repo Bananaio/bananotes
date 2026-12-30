@@ -6,12 +6,13 @@ using System.Windows.Media.Imaging;
 using BanaNotes;
 
 // Plain checks without a test framework, so building and testing need no downloads.
-if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--pages") || args.Contains("--bars")) || args.Contains("--perf") || args.Contains("--lag"))
+if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--pages") || args.Contains("--bars") || args.Contains("--fingers")) || args.Contains("--perf") || args.Contains("--lag"))
 {
     int code = 1; var ui = new Thread(() => code = UiTest.Run(args, MiniPdf)); ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
     return code;
 }
 if (args is ["--lagat", var lagTitle, var lagX, var lagY, var lagWide, var lagSpeed]) return LagTest.Other(lagTitle, int.Parse(lagX), int.Parse(lagY), int.Parse(lagWide), double.Parse(lagSpeed));
+if (args is ["--panat", var panTitle, var panX, var panY, var panW, var panH]) return LagTest.Pan(panTitle, int.Parse(panX), int.Parse(panY), int.Parse(panW), int.Parse(panH));
 if (args is ["--onread", var section, var folder])
 {
     int code = 1; var on = new Thread(() => code = OneNoteTest.Compare(section, folder)); on.SetApartmentState(ApartmentState.STA); on.Start(); on.Join();
@@ -400,6 +401,33 @@ Test("page file keeps every value", () =>
     Test("scrolling and guessing", () =>
     {
         Check(NoteCanvas.Share(1, 24) == 0 && NoteCanvas.Share(10, 10) == 1 && NoteCanvas.Share(20, 10) == 1 && NoteCanvas.Share(6, 16) == 1, "only a movement that is almost straight is made straight"); Check(Enumerable.Range(0, 100).All(i => NoteCanvas.Share(i + 1, 100) >= NoteCanvas.Share(i, 100) && NoteCanvas.Share(i + 1, 100) - NoteCanvas.Share(i, 100) < 0.13), "without a sudden step");
+
+        // Touchpad reports every 7 ms, pictures at the pace of the screen
+        foreach (int hz in new[] { 60, 75, 120, 144, 240 })
+        {
+            double Way(double t) => 700 * Math.Clamp(t, 0, 0.3); double owed = 0, speed = 0, last = 0, sum = 0, ahead = 0, behind = 0; var raw = new List<double>(); var even = new List<double>();
+            for (int i = 1; i <= hz; i++)
+            {
+                double p = Way(Math.Floor(i / (double)hz / 0.007) * 0.007), by = p - last; last = p; double step = NoteCanvas.Even(by, 1.0 / hz, ref owed, ref speed); sum += step;
+                ahead = Math.Max(ahead, sum - p); behind = Math.Max(behind, p - sum); if (i > hz * 0.05 && i < hz * 0.28) { raw.Add(by * hz); even.Add(step * hz); } if (step < 0) ahead = 99;
+            }
+            double Rough(List<double> v) => Math.Sqrt(v.Average(x => (x / 700 - 1) * (x / 700 - 1)));
+            Check(Rough(even) < Math.Max(Rough(raw) * 0.62, 0.09), $"{hz} Hz: fingers move the page evenly, {Rough(raw):P0} off becomes {Rough(even):P0}"); Check(ahead < 1e-9 && behind < 10 && Near(sum, 210, 1e-9), $"{hz} Hz: never ahead, at most {behind:0.0} px behind, ends where the fingers do");
+        }
+
+        // Straight lines that are held at some angles
+        Point From = new(100, 50); Point At(double deg, double len = 200) => From + new Vector(Math.Cos(deg * Math.PI / 180), Math.Sin(deg * Math.PI / 180)) * len;
+        double Held(double deg, double every, double strength) { var d = NoteCanvas.HoldAngle(From, At(deg), every, strength) - From; return Math.Atan2(d.Y, d.X) * 180 / Math.PI; }
+        Check(new[] { -4.9, -2, 0, 3, 4.9 }.All(o => NoteCanvas.HoldAngle(From, At(o), 90, 5).Y == 50 && NoteCanvas.HoldAngle(From, At(180 + o), 90, 5).Y == 50 && NoteCanvas.HoldAngle(From, At(90 + o), 90, 5).X == 100 && NoteCanvas.HoldAngle(From, At(o - 90), 90, 5).X == 100), "a line that is almost level or upright is exactly that, in all four directions");
+        Check(NoteCanvas.HoldAngle(From, At(3), 90, 5).X > 299.9 && NoteCanvas.HoldAngle(From, At(177), 90, 5).X < -99.9 && NoteCanvas.HoldAngle(From, At(-93), 90, 5).Y < -149.9, "it keeps its length and its direction");
+        Check(NoteCanvas.HoldAngle(From, At(11), 90, 5) == At(11) && NoteCanvas.HoldAngle(From, At(45), 90, 5) == At(45) && NoteCanvas.HoldAngle(From, At(2), 0, 5) == At(2) && NoteCanvas.HoldAngle(From, At(2), 90, 0) == At(2) && NoteCanvas.HoldAngle(From, From, 90, 5) == From && NoteCanvas.HoldAngle(From, At(2), double.NaN, 5) == At(2), "other lines, and all lines with this off, stay as they are");
+        Check(Near(Held(47, 45, 5), 45, 1e-6) && Near(Held(-131, 45, 5), -135, 1e-6) && Near(Held(61, 30, 5), 60, 1e-6) && Near(Held(16, 15, 3), 15, 1e-6), "45, 30 and 15 degrees hold too");
+        foreach (var (every, strength) in new[] { (90.0, 5.0), (90, 20), (45, 5), (45, 20), (15, 20), (15, 1) })
+        {
+            double most = 0, was = Held(-179.5, every, strength); bool forward = true; var free = 0; for (double deg = -179.4; deg < 179.5; deg += 0.1) { double h = Held(deg, every, strength); double turn = ((h - was) % 360 + 540) % 360 - 180; most = Math.Max(most, Math.Abs(turn)); forward &= turn >= -1e-6; was = h; if (Near(h, deg, 1e-6)) free++; }
+            Check(most < 0.21 && forward && free > 0, $"every {every} with {strength}: turning the pen never makes the line jump ({most:0.00})");
+        }
+        var olds = System.Text.Json.JsonSerializer.Deserialize<Settings>("{}", Library.Json)!; Check(olds.HoldAngles == 90 && olds.HoldStrength == 5, "settings of older versions hold level and upright lines");
         // Handwriting: loops of about 6 mm, two a second, 200 messages a second. The guess has to be better than no guess, and never far off.
         var g = new InkGuess(); System.Windows.Point Pen(double ms) { double t = ms / 1000; return new(60 * t + 14 * Math.Sin(t * 4 * Math.PI), 100 - 12 * Math.Cos(t * 4 * Math.PI)); } double with = 0, without = 0, worst = 0; int n = 0; var shake = new Random(3);
         for (double ms = 0; ms < 3000; ms += 5) { var p = Pen(ms); g.Add(ms, new(p.X + shake.NextDouble() * 0.2 - 0.1, p.Y + shake.NextDouble() * 0.2 - 0.1)); if (ms < 100) continue; var real = Pen(ms + 15); double miss = (g.Ahead(15) - real).Length; with += miss; without += (Pen(ms) - real).Length; worst = Math.Max(worst, miss); n++; }

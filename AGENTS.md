@@ -32,6 +32,7 @@ The window has its own tests. Build first, then use `$t = ".\tests\BanaNotes.Tes
 | `& $t --ui SHOTS --library TEMP` | A simulated pressure pen. **Moves the real pointer**, so nobody may use the PC meanwhile |
 | `& $t --pages SHOTS --library TEMP` | The list of pages, with the real pointer |
 | `& $t --bars SHOTS --library TEMP` | Moving tools by holding them, scrolling in all directions, looks of selections. With the real pointer |
+| `& $t --fingers --library TEMP` | A simulated touchpad: directions, evenness, throwing, pinching. With the real pointer. Needs a recent Windows 11 |
 | `& $t --lag --library TEMP` | How far the ink is behind the pen on screen, and whether the fast ink matches the finished one. With the real pointer |
 | `& $t --perf --library TEMP` | Speed on a usual page and with thousands of strokes |
 | `python tests\agent_check.py dist\BanaNotes TEMP` | The packaged agent tool while the window starts, is open and closes |
@@ -47,6 +48,7 @@ Use a new, empty TEMP folder each time. The last line says how many checks faile
 | `Library.cs` | The files, the list of pages, the search. Every file is written beside the old one and then swapped |
 | `NoteCanvas*.cs` | The page on screen: drawing, input, editing |
 | `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written: Direct2D on a layer above the window, ahead of WPF by about two pictures. WPF draws it instead if that fails or `Settings.FastInk` is off |
+| `Fingers.cs` | Two fingers on a touchpad, through Direct Manipulation. Wheel messages are held to one direction by Windows, so they are only used where this isn't there |
 | `MainWindow.Bars.cs`, `.Arrange.cs` | Every bar is a list of names in the settings. Dragging changes that list |
 | `PenInput.cs` | The pen, straight from Windows. WPF's own pen input is turned off in the project file |
 | `MainWindow*.cs` | The window. One file for each area, such as `.File`, `.Pages`, `.Backup`, `.Agents` |

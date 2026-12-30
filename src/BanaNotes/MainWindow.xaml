@@ -153,7 +153,7 @@
       <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False"><ContentControl x:Name="FileBody" Focusable="False" HorizontalAlignment="Left" Margin="36,26,36,26"/></ScrollViewer>
     </Grid>
     <Popup x:Name="Options" StaysOpen="False" AllowsTransparency="True" Placement="Bottom" PopupAnimation="Fade">
-      <Border Style="{StaticResource Card}" Padding="{DynamicResource PanelPad}" Margin="12,4,12,16"><ScrollViewer x:Name="OptionsScroll" Margin="-5,0" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="OptionsBody" Width="290" Margin="5,0"/></ScrollViewer></Border>
+      <Border Style="{StaticResource Card}" Padding="{DynamicResource PanelPad}" Margin="12,4,12,16"><ScrollViewer x:Name="OptionsScroll" Margin="-5,0,-11,0" VerticalScrollBarVisibility="Auto" Focusable="False"><StackPanel x:Name="OptionsBody" Width="290" Margin="5,0,11,0"/></ScrollViewer></Border>
     </Popup>
   </Grid>
 </Window>

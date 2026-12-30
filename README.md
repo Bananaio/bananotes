@@ -31,7 +31,7 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 | Colours | Ready-made colours for pens, text, the page and its lines. **Pick from the page** takes a colour from your notes, a PDF or a picture |
 | Paper | Plain, lined, squared or dotted, with your own spacing and colours. Can be made the default for new pages |
 | Mouse | Once a pen has been used, the mouse points and selects instead of drawing: over text it selects text, and dragging on an empty spot draws a selection frame. Double-click and keep holding to draw a frame anywhere. Pen settings can turn mouse drawing back on |
-| Straight line | Hold the pen still at the end of a stroke, or hold Shift |
+| Straight line | Hold the pen still at the end of a stroke, or hold Shift. Lines that are almost level or upright are held exactly there. Pen settings has the strength, and 45°, 30° and 15° as well, or turns it off |
 | PDFs | Use the PDF button, or drop or paste a file. Pages are added one below the other |
 | Part of a PDF | **Copy area**: drag a frame, then Ctrl+V. Or select a page and choose **Crop** to cut it, or **Copy this area** to leave it as it is. Crops stay sharp and can be reopened |
 | Make room | The up/down arrow tool: drag down to push everything below, or up to close a gap |
@@ -49,7 +49,7 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 | Several pages | Ctrl or Shift and click, or draw a frame from an empty spot in the list. Then drag them, also onto another section, or right-click |
 | My tools (beta) | A toolbar of your own. Add pens and tools with the plus or a right-click, and rename the tab |
 | Colours and sizes | Every colour panel starts with the last 10 colours you used, separately for ink and for pages. Unusual sizes are remembered too |
-| Moving around | Scrolling and zooming glide. On a touchpad, two fingers move the page in every direction, also diagonally, and pinching zooms |
+| Moving around | On a touchpad, the page follows two fingers directly in every direction, glides on when you let go, and pinching zooms. With a wheel, scrolling and zooming glide |
 | Export | A page, a section or a whole notebook as A4 PDF, long PDF or OneNote file. A single page also as a picture. A4 can be portrait, landscape, or automatic, which picks for each page: landscape for slides and wide notes. In landscape, slides fill a sheet each |
 | Import | Pages from OneNote, see below |
 | Print | With a preview, from File or with Ctrl+P. Portrait, landscape or automatic, like Export |
@@ -110,7 +110,7 @@ This builds, runs the checks and writes `dist\BanaNotes`. To test the real windo
 .\tests\BanaNotes.Tests\bin\Release\net10.0-windows\BanaNotes.Tests.exe --ui C:\temp\shots --library C:\temp\testnotes
 ```
 
-`--pages` instead of `--ui` tests the list of pages with the mouse, and `--bars` the toolbars, scrolling and selections. To test every colour, spacing and layout without touching the pointer, use `--looks` instead of `--ui`. With OneNote installed, `--onenote` added to that also tests export and import through the window, and `--onwrite C:\temp\one` tests a round trip in detail.
+`--pages` instead of `--ui` tests the list of pages with the mouse, `--bars` the toolbars, scrolling and selections, and `--fingers` a simulated touchpad (recent Windows 11 only). To test every colour, spacing and layout without touching the pointer, use `--looks` instead of `--ui`. With OneNote installed, `--onenote` added to that also tests export and import through the window, and `--onwrite C:\temp\one` tests a round trip in detail.
 
 | File | |
 |---|---|
@@ -121,7 +121,7 @@ This builds, runs the checks and writes `dist\BanaNotes`. To test the real windo
 | `MainWindow.Bars.cs`, `MainWindow.Arrange.cs` | What is on the toolbars, and moving it around |
 | `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written, straight to the screen |
 | `SelectArea.cs` | How the selection area looks and what it takes |
-| `NoteCanvas.Motion.cs` | Fluid scrolling and zooming |
+| `NoteCanvas.Motion.cs`, `Fingers.cs` | Fluid scrolling and zooming, and two fingers on a touchpad |
 | `Panels.cs` | Number boxes and ready-made colours |
 | `Library.cs`, `PageDoc.cs`, `Models.cs` | Files, search, undo, and what a page holds |
 | `Pdf.cs`, `PdfExport.cs` | Reading and writing PDFs |

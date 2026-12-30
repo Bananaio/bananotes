@@ -157,7 +157,7 @@ public sealed partial class NoteCanvas : FrameworkElement
             // Sparse bands draw quickly anyway, and very large images would cost more memory than they save time.
             bool cache = b.Children.Count > 25 && !r.IsEmpty && r.IntersectsWith(near) && r.Height * scale < 2600 && r.Width * scale < 4096;
             // While zooming, pictures that exist are stretched. Drawing them again for every step would make it stutter.
-            if (_motion == Motion.Zoom && b.CacheMode != null) continue;
+            if (Zooming && b.CacheMode != null) continue;
             if (!cache) { if (b.CacheMode != null) b.CacheMode = null; }
             else if (b.CacheMode is not BitmapCache c || c.RenderAtScale != scale) b.CacheMode = new BitmapCache(scale) { SnapsToDevicePixels = true };
         }
@@ -284,7 +284,7 @@ public sealed partial class NoteCanvas : FrameworkElement
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         // Whole device pixels keep PDF text crisp while scrolling.
         // While zooming that would make the page tremble, so it waits until the zoom has settled.
-        double Snap(double v) => _motion == Motion.Zoom ? v : Math.Round(v * dpi) / dpi;
+        double Snap(double v) => Zooming ? v : Math.Round(v * dpi) / dpi;
         _shift = new(Snap(-_x * _zoom), Snap(-_y * _zoom));
         _camera.Matrix = new Matrix(_zoom, 0, 0, _zoom, _shift.X, _shift.Y);
         _pickShot = null;
@@ -307,7 +307,7 @@ public sealed partial class NoteCanvas : FrameworkElement
         double step = paper.Spacing;
         while (step * _zoom < 7) step *= 2;
         double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double Px(double v, double shift) => _motion == Motion.Zoom ? v + shift : (Math.Round(v * dpi) + 0.5) / dpi + shift;
+        double Px(double v, double shift) => Zooming ? v + shift : (Math.Round(v * dpi) + 0.5) / dpi + shift;
         double firstY = PaperTop + Math.Max(0, Math.Ceiling((_y - PaperTop) / step)) * step, firstX = Math.Ceiling(_x / step) * step;
         double bottom = _y + ActualHeight / _zoom, right = _x + ActualWidth / _zoom;
         var pen = new Pen(rule, 1 / dpi * (dpi >= 1.5 ? 2 : 1)); pen.Freeze();
@@ -408,7 +408,7 @@ public sealed partial class NoteCanvas : FrameworkElement
             if (!near.IntersectsWith(m.Bounds)) { if (_media.Remove(m.Id)) Redraw(m.Id); continue; }
             if (!_media.TryGetValue(m.Id, out var v)) _media[m.Id] = v = new MediaView();
             RequestBase(m, v, need);
-            if (m.IsPdf && _motion != Motion.Zoom) RequestDetail(m, v, need);
+            if (m.IsPdf && !Zooming) RequestDetail(m, v, need);
         }
     }
 

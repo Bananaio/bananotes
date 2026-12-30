@@ -6,11 +6,13 @@ namespace BanaNotes;
 
 /// <summary>
 /// Fluid scrolling and zooming. Wheel, touchpad, keys and buttons only set a goal, and the page glides there
-/// frame by frame like a damped spring, so it starts and stops softly and never jumps.
+/// frame by frame like a damped spring, so it starts and stops softly and never jumps. Two fingers on a touchpad move it directly (Fingers.cs).
 /// </summary>
 public partial class NoteCanvas
 {
-    private enum Motion { None, Glide, Zoom }
+    // Pan and Pinch are fingers on a touchpad: the page is where they are, without any easing.
+    private enum Motion { None, Glide, Zoom, Pan, Pinch }
+    private bool Zooming => _motion is Motion.Zoom or Motion.Pinch;
     // How quickly the page follows. A touchpad already moves evenly, so it is followed more closely than a wheel with clicks.
     private const double WheelPull = 20, TouchPull = 42;
 
@@ -61,6 +63,64 @@ public partial class NoteCanvas
     internal static double Share(double mine, double other)
     {
         double t = mine >= other ? 1 : Math.Clamp((mine / other - 0.05) / 0.13, 0, 1); return t * t * (3 - 2 * t);
+    }
+
+    // ---- fingers on a touchpad ---------------------------------------------------------------
+
+    private Fingers? _fingers;
+    internal bool HasFingers => _fingers != null;
+    internal void OpenFingers(IntPtr window) => _fingers ??= Fingers.For(window);
+    internal void CloseFingers() { _fingers?.Dispose(); _fingers = null; }
+
+    /// <summary>Two fingers came down over the page. True when they move it from now on.</summary>
+    internal bool TakeFingers(uint pointer)
+    {
+        // With Ctrl or Shift, fingers act like a wheel: they zoom, or go sideways.
+        if (_fingers == null || _page == null || _gesture != Gesture.None || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return false;
+        if (_motion is Motion.Glide or Motion.Zoom) StopMotion();
+        if (!_fingers.Take(pointer)) return false;
+        _owed = _fingerSpeed = default; Start(Motion.Pan); return true;
+    }
+
+    private Vector _owed, _fingerSpeed;
+    /// <summary>
+    /// A touchpad reports about every 7 ms and the screen changes at its own pace, so one picture gets two reports and the next one three, which looks
+    /// uneven. This follows the speed of the fingers instead, about 4 ms behind them. It never goes further than they did, so it never has to come back.
+    /// </summary>
+    internal static double Even(double by, double dt, ref double owed, ref double speed)
+    {
+        const double follow = 0.5, learn = 0.12, behind = 0.004;
+        owed += by;
+        if (by == 0 || owed * speed < 0) { double all = owed; owed = speed = 0; return all; }
+        if (speed == 0) speed = by / dt;
+        double step = speed * dt, off = owed - step - speed * behind; step += off * follow; speed += off * learn / dt;
+        if (step * owed < 0) step = 0; else if (Math.Abs(step) > Math.Abs(owed)) step = owed;
+        owed -= step; return step;
+    }
+    private Vector Even(Vector by, double dt)
+    {
+        double ox = _owed.X, oy = _owed.Y, sx = _fingerSpeed.X, sy = _fingerSpeed.Y; var step = new Vector(Even(by.X, dt, ref ox, ref sx), Even(by.Y, dt, ref oy, ref sy));
+        _owed = new(ox, oy); _fingerSpeed = new(sx, sy); return step;
+    }
+
+    private void FingerFrame(double dt)
+    {
+        if (_fingers?.Next() is not { } now) { StopMotion(); return; }
+        var e = Extent;
+        if (now.scale != 1 && _motion == Motion.Pan) { _motion = Motion.Pinch; _zoomView = Mouse.GetPosition(this); _zoomPage = ToPage(_zoomView); }
+        if (_motion == Motion.Pinch)
+        {
+            _zoom = Math.Clamp(_zoom * now.scale, MinZoom, MaxZoom); e = Extent;
+            _x = Math.Max(e.Left, _zoomPage.X - _zoomView.X / _zoom); _y = Math.Max(e.Top, _zoomPage.Y - _zoomView.Y / _zoom);
+        }
+        else if (now.by != default || _owed != default)
+        {
+            var by = -Even(now.by, dt) / VisualTreeHelper.GetDpi(this).DpiScaleX / _zoom;
+            // Fingers can go on below the last note, but letting go must not throw the page far into nothing.
+            double right = Math.Max(_x, _extent.Right), bottom = _fingers.Gliding ? Math.Max(_y, e.Bottom - ViewSize.Height) : double.MaxValue;
+            _x = Math.Clamp(_x + by.X, e.Left, Math.Max(e.Left, right)); _y = Math.Clamp(_y + by.Y, e.Top, bottom);
+        }
+        if (!_fingers.Moving) StopMotion(); else ViewMoved();
     }
 
     /// <summary>Moves the view by a distance on screen.</summary>
@@ -124,7 +184,7 @@ public partial class NoteCanvas
     private void StopMotion()
     {
         if (_motion == Motion.None) return;
-        bool zoomed = _motion == Motion.Zoom;
+        bool zoomed = Zooming; if (_motion is Motion.Pan or Motion.Pinch) _fingers?.Stop();
         _motion = Motion.None; _speed = default; _zoomSpeed = 0;
         ViewMoved();
         if (zoomed) UpdateCursor();
@@ -135,6 +195,7 @@ public partial class NoteCanvas
         if (_motion == Motion.None || time == _frameTime) return;
         double dt = _frameTime == TimeSpan.Zero ? 1 / 60.0 : Math.Clamp((time - _frameTime).TotalSeconds, 0.001, 0.05);
         _frameTime = time;
+        if (_motion is Motion.Pan or Motion.Pinch) { FingerFrame(dt); return; }
         if (_motion == Motion.Glide)
         {
             double sx = _speed.X, sy = _speed.Y;

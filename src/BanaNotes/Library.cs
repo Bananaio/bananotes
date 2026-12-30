@@ -125,6 +125,10 @@ public sealed class Settings
     public AreaLook Area { get; set; } = new();
     /// <summary>The stroke being written goes straight to the screen instead of through the window's normal drawing.</summary>
     public bool FastInk { get; set; } = true;
+    /// <summary>A line made straight by holding the pen still is held at every multiple of this angle. 90 is level and upright, 0 is off.</summary>
+    public double HoldAngles { get; set; } = 90;
+    /// <summary>How far, in degrees, the pen can be away from such an angle with the line still exactly on it.</summary>
+    public double HoldStrength { get; set; } = 5;
     public SidebarStyle Sidebar { get; set; } = SidebarStyle.TwoColumns;
     /// <summary>Marks whatever is selected in the menus and lists.</summary>
     public string Accent { get; set; } = "#FFD94D";

@@ -358,7 +358,7 @@ public sealed partial class NoteCanvas
     {
         var a = new Point(_raw[0], _raw[1]);
         float pr = 0; for (int i = 2; i < _raw.Count; i += 3) pr = Math.Max(pr, _raw[i]);
-        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) to = SnapAngle(a, to);
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) to = SnapAngle(a, to); else to = HoldAngle(a, to, _library.Settings.HoldAngles, _library.Settings.HoldStrength);
         _raw.Clear(); _raw.AddRange([(float)a.X, (float)a.Y, pr, (float)Math.Round(to.X, 2), (float)Math.Round(to.Y, 2), pr]);
         _straight = true;
         _curve = []; _rawDone = _baked = 0; _live.Children.Clear();
@@ -383,6 +383,23 @@ public sealed partial class NoteCanvas
         var d = b - a;
         double step = Math.PI / 12, angle = Math.Round(Math.Atan2(d.Y, d.X) / step) * step;
         return a + new Vector(Math.Cos(angle), Math.Sin(angle)) * d.Length;
+    }
+
+    /// <summary>
+    /// Holds a line at every whole multiple of an angle. Up to the strength, in degrees, it lies there exactly. Between that and twice as much it
+    /// catches up with the pen, so it never jumps, and beyond it goes wherever the pen goes.
+    /// </summary>
+    internal static Point HoldAngle(Point a, Point b, double every, double strength)
+    {
+        var d = b - a; if (!(every >= 1) || !(strength > 0) || d.Length == 0) return b;
+        // Some room is left between two angles that are held.
+        strength = Math.Min(strength, every / 4);
+        double angle = Math.Atan2(d.Y, d.X) * 180 / Math.PI, held = Math.Round(angle / every) * every, off = angle - held, far = Math.Abs(off);
+        if (far >= strength * 2) return b;
+        // A multiple of 90 has no rounding left in it this way, so a level line is exactly level.
+        double at = held + (far <= strength ? 0 : Math.Sign(off) * 2 * (far - strength));
+        var way = at % 180 == 0 ? new Vector(Math.Abs(at) % 360 == 0 ? 1 : -1, 0) : Math.Abs(at) == 90 ? new Vector(0, Math.Sign(at)) : new Vector(Math.Cos(at * Math.PI / 180), Math.Sin(at * Math.PI / 180));
+        return a + way * d.Length;
     }
 
     /// <summary>Runs once per screen refresh, so ink is drawn as late, and as fresh, as possible.</summary>

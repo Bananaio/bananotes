@@ -45,14 +45,14 @@ internal static partial class UiTest
 
     public static int Run(string[] args, Func<string, int, byte[]> miniPdf)
     {
-        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks"), pages = args.Contains("--pages"), bars = args.Contains("--bars");
-        var outDir = perf ? "" : args[Array.IndexOf(args, looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (!perf) Directory.CreateDirectory(outDir);
+        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks"), pages = args.Contains("--pages"), bars = args.Contains("--bars"), fingers = args.Contains("--fingers");
+        var outDir = perf || fingers ? "" : args[Array.IndexOf(args, looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (outDir != "") Directory.CreateDirectory(outDir);
         var app = new App(); app.InitializeComponent();
         app.DispatcherUnhandledException += (_, e) => { _failed++; Console.WriteLine("FAILED: error in the app: " + e.Exception); };
         app.Startup += (_, _) => app.Dispatcher.BeginInvoke(async () =>
         {
             var w = (MainWindow)app.MainWindow;
-            try { if (lag) await LagTest.App(w, Environment.GetEnvironmentVariable("LAGSHOTS")); else if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else if (bars) await Bars(w, outDir); else await Script(w, outDir, miniPdf); }
+            try { if (lag) await LagTest.App(w, Environment.GetEnvironmentVariable("LAGSHOTS")); else if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else if (bars) await Bars(w, outDir); else if (fingers) await Fingers(w); else await Script(w, outDir, miniPdf); }
             catch (Exception e) { _failed++; Console.WriteLine("FAILED: " + e); }
             // Closing in the middle of an export: the window has to finish with OneNote and then close by itself.
             if (args.Contains("--onenote")) _ = w.SaveOneNoteFile(MainWindow.Scope.Notebook, System.IO.Path.Combine(outDir, "stopped.onepkg"));
@@ -146,6 +146,13 @@ internal static partial class UiTest
             // Hold for a straight line
             await Stroke(Path(40, t => new Point(80 + t * 400, 420 + Math.Sin(t * 9) * 5)), _ => 0.5, 0, 900);
             Check(Items().OfType<StrokeItem>().Any(x => x.Points.Length == 6), "holding still straightens a line");
+            // Almost level and almost upright, held a little so they come out exactly right
+            Point[] Line() { var p = Items().OfType<StrokeItem>().MaxBy(x => x.Z)!.Points; return [new(p[0], p[1]), new(p[^3], p[^2])]; }
+            await Stroke(Path(40, t => new Point(80 + t * 400, 300 + t * 26)), _ => 0.5, 0, 900); var held = Line(); Check(held[0].Y == held[1].Y && held[1].X - held[0].X > 390, $"an almost level line becomes level: {held[0]} {held[1]}"); c.Page!.Undo();
+            await Stroke(Path(40, t => new Point(500 + t * 14, 180 + t * 260)), _ => 0.5, 0, 900); held = Line(); Check(held[0].X == held[1].X && held[1].Y - held[0].Y > 250, $"an almost upright line becomes upright: {held[0]} {held[1]}"); c.Page!.Undo();
+            await Stroke(Path(40, t => new Point(80 + t * 250, 180 + t * 235)), _ => 0.5, 0, 900); held = Line(); Check(Math.Abs((held[1].Y - held[0].Y) / (held[1].X - held[0].X) - 0.94) < 0.02, "a slanted line stays as it is"); c.Page!.Undo();
+            w.LibrarySettings.HoldAngles = 45; await Stroke(Path(40, t => new Point(80 + t * 250, 180 + t * 235)), _ => 0.5, 0, 900); held = Line(); Check(Math.Abs((held[1].Y - held[0].Y) / (held[1].X - held[0].X) - 1) < 0.001, "unless 45 degrees are held too"); c.Page!.Undo();
+            w.LibrarySettings.HoldAngles = 0; await Stroke(Path(40, t => new Point(80 + t * 400, 300 + t * 26)), _ => 0.5, 0, 900); held = Line(); Check(Math.Abs(held[1].Y - held[0].Y - 26 / c.Zoom) < 2, "and nothing is held when it is off"); c.Page!.Undo(); w.LibrarySettings.HoldAngles = 90;
             // Highlighter
             c.Tool = Tool.Pen; w.PreviewPen(4);
             await Stroke(Path(40, t => new Point(80 + t * 420, 332)), _ => 0.5);
@@ -503,6 +510,10 @@ internal static partial class UiTest
                     s.PenRim = null;
                 }
             }
+            // Straight lines held at some angles
+            Click("settings"); await Task.Delay(120); Picture((FrameworkElement)panel.Child, "hold-90.png"); Check(s.HoldAngles == 90, "level and upright lines are held");
+            foreach (var (name, angle) in new[] { ("45°", 45.0), ("30°", 30), ("15°", 15), ("Off", 0), ("90°", 90) }) { Press(panel.Child, name); await Task.Delay(90); Check(s.HoldAngles == angle && panel.IsOpen, $"hold lines: {name}"); if (angle is 15 or 0) Picture((FrameworkElement)panel.Child, $"hold-{angle}.png"); }
+            Check(s.HoldStrength == 5, "looking at the angles leaves the strength alone"); Press(panel.Child, "10"); await Task.Delay(60); Check(s.HoldStrength == 10, $"the strength can be chosen ({s.HoldStrength})"); s.HoldStrength = 5; panel.IsOpen = false;
             w.ShowTab("View"); Click("penlook"); await Task.Delay(90); w.ShowTab("Draw"); await Task.Delay(50); double normal = w.PensOnDraw[0].RenderSize.Width;
             Press(panel.Child, "Large"); await Task.Delay(90); Check(w.PensOnDraw[0].RenderSize.Width > normal + 5, "large pens are larger"); panel.IsOpen = false; await Shot("pens-large.png");
             w.ShowTab("View"); Click("penlook"); await Task.Delay(90); Press(panel.Child, "Normal"); panel.IsOpen = false;

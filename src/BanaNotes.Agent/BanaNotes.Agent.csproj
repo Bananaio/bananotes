@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BanaNotes.Agent</AssemblyName>
     <RootNamespace>BanaNotes.Agent</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <NuGetAudit>false</NuGetAudit>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <AppHostDotNetSearch>AppRelative;EnvironmentVariable;Global</AppHostDotNetSearch>
