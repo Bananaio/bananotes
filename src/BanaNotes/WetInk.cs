@@ -214,6 +214,12 @@ internal sealed unsafe class WetInk : IDisposable
     /// <summary>Paints round spots joined by straight pieces, the same shape WPF gives a stroke.</summary>
     private void Fill(void* on, IReadOnlyList<WetPoint> pts)
     {
+        // Spots that change nothing are left out. With a thick pen there are very many of them.
+        if (pts.Count > 2)
+        {
+            var (x, y, r) = (new double[pts.Count], new double[pts.Count], new double[pts.Count]); for (int i = 0; i < pts.Count; i++) (x[i], y[i], r[i]) = (pts[i].X, pts[i].Y, pts[i].R);
+            pts = InkMath.Needed(x, y, r, 0.08).ConvertAll(i => pts[i]);
+        }
         void* path; Ok(((delegate* unmanaged[Stdcall]<void*, void**, int>)Of(_draw)[10])(_draw, &path));
         void* sink = null;
         try

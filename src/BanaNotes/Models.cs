@@ -69,7 +69,7 @@ public sealed record StrokeItem : Item
     /// <summary>A picture in place of the colour.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; init; }
 
-    private Stroke? _stroke;
+    private Stroke? _stroke, _full;
     private Rect? _bounds;
 
     public StrokeItem() { }
@@ -81,8 +81,10 @@ public sealed record StrokeItem : Item
     }
 
     [JsonIgnore]
-    public Stroke Ink => _stroke ??= new Stroke(InkMath.Smooth(Points), InkMath.Attributes(Color, Width, Highlighter, Pressure));
+    public Stroke Ink => _stroke ??= new Stroke(InkMath.Thin(InkMath.Smooth(Points), Width), InkMath.Attributes(Color, Width, Highlighter, Pressure));
 
+    /// <summary>With every point of the curve, for cutting it up, for finding out how much of it lies somewhere, and for other programs.</summary>
+    [JsonIgnore] public Stroke FullInk => _full ??= new(InkMath.Smooth(Points), InkMath.Attributes(Color, Width, Highlighter, Pressure));
     [JsonIgnore] public override Rect Bounds => _bounds ??= Ink.GetBounds();
 
     /// <summary>Draws it. The see-through look of a highlighter is up to whoever calls this.</summary>
@@ -469,6 +471,45 @@ public static class InkMath
             }
         }
         into.Add(new StylusPoint(x, y, pr));
+    }
+
+    /// <summary>
+    /// Leaves out points the stroke looks the same without. Every point is a round spot as wide as the pen, so with a thick pen they lie on top
+    /// of each other many times, which takes very long to draw. What is left is never further from the curve, or thicker or thinner, than a hair.
+    /// </summary>
+    public static StylusPointCollection Thin(StylusPointCollection p, double width, double? within = null)
+    {
+        if (p.Count < 3) return p;
+        double hair = within ?? Math.Clamp(width * 0.002, 0.015, 0.05); var x = new double[p.Count]; var y = new double[p.Count]; var r = new double[p.Count];
+        for (int i = 0; i < p.Count; i++) { var q = p[i]; (x[i], y[i], r[i]) = (q.X, q.Y, q.PressureFactor * width * 0.75); }
+        var left = new StylusPointCollection(p.Count / 2 + 2); foreach (int i in Needed(x, y, r, hair)) left.Add(p[i]);
+        return left;
+    }
+
+    /// <summary>The points that are needed to stay within a distance of all of them, always with the first and the last.</summary>
+    internal static List<int> Needed(double[] x, double[] y, double[] r, double off)
+    {
+        const int longest = 48; int n = x.Length; var keep = new List<int>(n / 3 + 2); if (n == 0) return keep;
+        keep.Add(0);
+        for (int a = 0; a < n - 1;)
+        {
+            int b = a + 1; while (b + 1 < n && b - a < longest && Fits(a, b + 1)) b++;
+            keep.Add(b); a = b;
+        }
+        return keep;
+
+        bool Fits(int a, int b)
+        {
+            double dx = x[b] - x[a], dy = y[b] - y[a], all = dx * dx + dy * dy, most = off * off, before = 0;
+            if (all < 1e-9) return false;
+            for (int i = a + 1; i < b; i++)
+            {
+                // Going back a little counts as a turn, so the end of a loop or a hook is never cut off.
+                double t = ((x[i] - x[a]) * dx + (y[i] - y[a]) * dy) / all; if (t < before || t > 1) return false; before = t;
+                double ex = x[a] + dx * t - x[i], ey = y[a] + dy * t - y[i]; if (ex * ex + ey * ey > most || Math.Abs(r[a] + (r[b] - r[a]) * t - r[i]) > off) return false;
+            }
+            return true;
+        }
     }
 
     private static void Limit(ref double x, ref double y, double max)

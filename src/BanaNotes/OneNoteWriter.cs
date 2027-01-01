@@ -49,7 +49,7 @@ internal static class OneNoteWriter
                 case StrokeItem s:
                     bool sparse = false; for (int k = 3; k < s.Points.Length && !sparse; k += 3) sparse = Math.Abs(s.Points[k] - s.Points[k - 3]) + Math.Abs(s.Points[k + 1] - s.Points[k - 2]) > 5;
                     // OneNote joins points with straight lines, so a fast stroke is sent with the points of its curve.
-                    var pts = sparse ? s.Ink.StylusPoints : new StylusPointCollection(Enumerable.Range(0, s.Points.Length / 3).Select(k => new StylusPoint(s.Points[k * 3], s.Points[k * 3 + 1], Math.Clamp(s.Points[k * 3 + 2], 0, 1))));
+                    var pts = sparse ? s.FullInk.StylusPoints : new StylusPointCollection(Enumerable.Range(0, s.Points.Length / 3).Select(k => new StylusPoint(s.Points[k * 3], s.Points[k * 3 + 1], Math.Clamp(s.Points[k * 3 + 2], 0, 1))));
                     var piece = Look(pts, s.Color, s.Width, s.Highlighter, s.Pressure); var box = s.Bounds;
                     // Strokes written one after another and close together stay together, like a word. OneNote needs a moment for
                     // every separate piece of ink, so this also makes a full page several times faster.

@@ -307,7 +307,8 @@ public sealed partial class NoteCanvas
                 var a = s.Ink.DrawingAttributes.Clone(); a.Color = color; a.Width += more; a.Height += more;
                 // Pressure would make the edge thin where the ink is thin.
                 if (!a.IgnorePressure) { double most = 0; for (int k = 2; k < s.Points.Length; k += 3) most = Math.Max(most, s.Points[k]); a.IgnorePressure = true; a.Width = a.Height = s.Width * (0.25 + 1.5 * most) + more; }
-                s.Ink.Draw(dc, a);
+                // Only its rim shows, which is soft enough to need far fewer points than the ink.
+                new System.Windows.Ink.Stroke(InkMath.Thin(s.Ink.StylusPoints, a.IgnorePressure ? 0 : s.Width, Math.Clamp(a.Width * 0.012, 0.05, 0.5)), a).Draw(dc);
             }
             else if (i is ShapeItem h) { var p = h.Pen.Clone(); p.Brush = brush; p.Thickness += more; p.Freeze(); dc.DrawGeometry(null, p, h.Outline); }
         }

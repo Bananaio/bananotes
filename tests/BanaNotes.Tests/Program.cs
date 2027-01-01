@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 using BanaNotes;
 
 // Plain checks without a test framework, so building and testing need no downloads.
-if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--colors") || args.Contains("--pages") || args.Contains("--bars") || args.Contains("--fingers")) || args.Contains("--perf") || args.Contains("--lag"))
+if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--colors") || args.Contains("--pages") || args.Contains("--bars") || args.Contains("--fingers")) || args.Contains("--perf") || args.Contains("--thick") || args.Contains("--lag"))
 {
     int code = 1; var ui = new Thread(() => code = UiTest.Run(args, MiniPdf)); ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
     return code;
@@ -449,6 +449,20 @@ Test("page file keeps every value", () =>
             Check(worst <= 1.01 && forward, $"it never jumps with {s} ({worst:0.00})");
         }
         var olds = JsonSerializer.Deserialize<Settings>("{}", Library.Json)!; Check(olds.HoldMoves == HoldMoves.Pictures && olds.HoldMoveStrength == 12 && olds.Textures.Count == 0, "settings of older versions help with pictures");
+    });
+
+    Test("thick strokes need fewer spots", () =>
+    {
+        foreach (var (width, most) in new[] { (2.2, 0.75), (38.0, 0.45) })
+        {
+            // Fast and wavy, with changing pressure, and a hook at the end
+            var pts = Enumerable.Range(0, 120).SelectMany(i => new[] { (float)(60 + i * 4), (float)(150 + 70 * Math.Sin(i / 9.0)), 0.5f + 0.4f * (float)Math.Sin(i / 15.0) }).Concat([520f, 130f, .6f, 500f, 140f, .6f]).ToArray();
+            var s = new StrokeItem { Points = pts, Width = width, Color = "#000000" }; var all = s.FullInk; int a = all.StylusPoints.Count, b = s.Ink.StylusPoints.Count;
+            byte[] Draw(System.Windows.Ink.Stroke k) { var v = new DrawingVisual(); using (var dc = v.RenderOpen()) { dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 1200, 600)); dc.PushTransform(new ScaleTransform(2, 2)); k.Draw(dc); } var r = new RenderTargetBitmap(1200, 600, 96, 96, PixelFormats.Pbgra32); r.Render(v); var px = new byte[1200 * 600 * 4]; r.CopyPixels(px, 4800, 0); return px; }
+            var (x, y) = (Draw(all), Draw(s.Ink)); int worst = 0, off = 0; for (int i = 0; i < x.Length; i += 4) { int d = Math.Abs(x[i] - y[i]); worst = Math.Max(worst, d); if (d > 40) off++; }
+            Check(b < a * most && s.Ink.StylusPoints[^1] == all.StylusPoints[^1] && s.Ink.StylusPoints[0] == all.StylusPoints[0], $"width {width}: {b} of {a} spots are left"); Check(worst < 90 && off < 40, $"width {width}: it looks the same ({worst} of 255 at most, {off} pixels)");
+        }
+        Check(new StrokeItem { Points = [5, 5, .5f], Width = 38 }.Ink.StylusPoints.Count == 1 && new StrokeItem { Points = [5, 5, .5f, 5, 5, .9f, 5, 5, .5f], Width = 38 }.Ink.GetBounds().Width > 38, "dots and pressure on one spot stay");
     });
 
     Test("textures", () =>

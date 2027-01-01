@@ -35,6 +35,7 @@ The window has its own tests. Build first, then use `$t = ".\tests\BanaNotes.Tes
 | `& $t --bars SHOTS --library TEMP` | Moving tools by holding them, scrolling in all directions, looks of selections. With the real pointer |
 | `& $t --fingers --library TEMP` | A simulated touchpad: directions, evenness, throwing, pinching. With the real pointer. Needs a recent Windows 11 |
 | `& $t --lag --library TEMP` | How far the ink is behind the pen on screen, and whether the fast ink matches the finished one. With the real pointer |
+| `& $t --thick --library TEMP` | Painting fast with thick pens, and pages full of thick strokes. The screen has to be on |
 | `& $t --perf --library TEMP` | Speed on a usual page and with thousands of strokes |
 | `python tests\agent_check.py dist\BanaNotes TEMP` | The packaged agent tool while the window starts, is open and closes |
 

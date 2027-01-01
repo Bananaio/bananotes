@@ -508,7 +508,7 @@ public sealed partial class NoteCanvas
             {
                 gone.Add(s);
                 if (!_library.Settings.EraseWholeStrokes)
-                    foreach (var rest in s.Ink.GetEraseResult(path, nib))
+                    foreach (var rest in s.FullInk.GetEraseResult(path, nib))
                         if (rest.StylusPoints.Count > 1) born.Add(s.Piece(rest.StylusPoints));
             }
             else if (i is ShapeItem sh && Touches(sh, path, size)) gone.Add(sh);

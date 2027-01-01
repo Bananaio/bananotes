@@ -186,7 +186,7 @@ public sealed class AreaLook
         }
         return i switch
         {
-            StrokeItem s => s.Ink.HitTest(area, 1) || s.Points.Length <= 6,
+            StrokeItem s => s.FullInk.HitTest(area, 1) || s.Points.Length <= 6,
             ShapeItem s => Outline(s).FillContainsWithDetail(new RectangleGeometry(area)) != IntersectionDetail.Empty,
             _ => true
         };
@@ -201,13 +201,13 @@ public sealed class AreaLook
         if (whole || i is MediaItem { IsPdf: true }) return whole;
         return (rule, i) switch
         {
-            (Take.Whole, StrokeItem s) => Share(s, area.FillContains) >= 1 && s.Ink.HitTest(line, 99),
+            (Take.Whole, StrokeItem s) => Share(s, area.FillContains) >= 1 && s.FullInk.HitTest(line, 99),
             (Take.Whole, ShapeItem s) => area.FillContains(Outline(s)),
             (Take.Whole, _) => false,
-            (Take.Half, StrokeItem s) => s.Ink.HitTest(line, 60),
+            (Take.Half, StrokeItem s) => s.FullInk.HitTest(line, 60),
             (Take.Half, MediaItem) => Overlap(area, r) >= 0.5,
             (Take.Half, _) => area.FillContains(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)),
-            (_, StrokeItem s) => s.Ink.HitTest(line, 1) || Share(s, area.FillContains) > 0,
+            (_, StrokeItem s) => s.FullInk.HitTest(line, 1) || Share(s, area.FillContains) > 0,
             (_, ShapeItem s) => area.FillContainsWithDetail(Outline(s)) != IntersectionDetail.Empty,
             _ => area.FillContainsWithDetail(new RectangleGeometry(r)) != IntersectionDetail.Empty
         };

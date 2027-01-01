@@ -93,12 +93,12 @@ internal static class LagTest
         w.Topmost = true; w.Activate(); await Task.Delay(800);
         var c = w.Canvas; c.Tool = Tool.Pen; var hwnd = new WindowInteropHelper(w).Handle; c.Page!.SetPaper(new Paper { Kind = PaperKind.Blank }); c.SetPaper(c.Page.Paper); await Task.Delay(300);
         var from = c.PointToScreen(new Point(60, 200)); var to = c.PointToScreen(new Point(c.ActualWidth - 60, 200)); double dpi = c.PointToScreen(new Point(0, 100)).Y - c.PointToScreen(new Point(0, 0)).Y;
-        var all = new List<double>();
+        var all = new List<double>(); double usual = w.LibrarySettings.Pens[0].Width;
         var spots = System.IO.Path.Combine(w.LibraryForTest.Root, "spots.png"); var dots = new byte[64 * 64 * 4]; for (int i = 0; i < 64 * 64; i++) { bool dot = (i % 64 / 16 + i / 64 / 16) % 2 == 0; dots[i * 4] = (byte)(dot ? 40 : 200); dots[i * 4 + 1] = (byte)(dot ? 60 : 30); dots[i * 4 + 2] = (byte)(dot ? 190 : 40); dots[i * 4 + 3] = 255; }
         System.IO.File.WriteAllBytes(spots, Pictures.ToPng(System.Windows.Media.Imaging.BitmapSource.Create(64, 64, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, dots, 256))); var pattern = w.SaveTexture(spots)!;
-        foreach (var kind in new[] { "pen", "highlighter", "textured pen", "pen without the fast layer" })
+        foreach (var kind in new[] { "pen", "highlighter", "textured pen", "thick pen", "pen without the fast layer" })
         {
-        w.LibrarySettings.FastInk = !kind.Contains("without"); w.LibrarySettings.Pen = w.LibrarySettings.Pens.FindIndex(p => p.Highlighter == (kind == "highlighter")); w.LibrarySettings.Pens[w.LibrarySettings.Pen].Texture = kind.StartsWith("textured") ? new Texture { File = pattern.File, Size = 40 } : null; c.Tool = Tool.Pen; all.Clear();
+        w.LibrarySettings.FastInk = !kind.Contains("without"); w.LibrarySettings.Pen = w.LibrarySettings.Pens.FindIndex(p => p.Highlighter == (kind == "highlighter")); w.LibrarySettings.Pens[w.LibrarySettings.Pen].Texture = kind.StartsWith("textured") ? new Texture { File = pattern.File, Size = 40 } : null; w.LibrarySettings.Pens[w.LibrarySettings.Pen].Width = kind == "thick pen" ? 10 * Units.Mm : kind == "highlighter" ? w.LibrarySettings.Pens[w.LibrarySettings.Pen].Width : usual; c.Tool = Tool.Pen; all.Clear();
         for (int i = 0; i < 4; i++)
         {
             int y = (int)(from.Y + i * dpi * 0.3); var r = await Task.Run(() => Measure(hwnd, (int)from.X, y, (int)(to.X - from.X), 900 * dpi / 100)); all.Add(r.Median); await Task.Delay(200);

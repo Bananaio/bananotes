@@ -45,14 +45,14 @@ internal static partial class UiTest
 
     public static int Run(string[] args, Func<string, int, byte[]> miniPdf)
     {
-        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks") || args.Contains("--colors"), pages = args.Contains("--pages"), bars = args.Contains("--bars"), fingers = args.Contains("--fingers");
+        bool lag = args.Contains("--lag"), thick = args.Contains("--thick"), perf = args.Contains("--perf") || lag || thick, looks = args.Contains("--looks") || args.Contains("--colors"), pages = args.Contains("--pages"), bars = args.Contains("--bars"), fingers = args.Contains("--fingers");
         var outDir = perf || fingers ? "" : args[Array.IndexOf(args, args.Contains("--colors") ? "--colors" : looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (outDir != "") Directory.CreateDirectory(outDir);
         var app = new App(); app.InitializeComponent();
         app.DispatcherUnhandledException += (_, e) => { _failed++; Console.WriteLine("FAILED: error in the app: " + e.Exception); };
         app.Startup += (_, _) => app.Dispatcher.BeginInvoke(async () =>
         {
             var w = (MainWindow)app.MainWindow;
-            try { if (lag) await LagTest.App(w, Environment.GetEnvironmentVariable("LAGSHOTS")); else if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else if (bars) await Bars(w, outDir); else if (fingers) await Fingers(w); else await Script(w, outDir, miniPdf); }
+            try { if (lag) await LagTest.App(w, Environment.GetEnvironmentVariable("LAGSHOTS")); else if (thick) await Thick(w); else if (perf) await Perf(w); else if (looks) await Looks(w, outDir, miniPdf); else if (pages) await PageList(w, outDir); else if (bars) await Bars(w, outDir); else if (fingers) await Fingers(w); else await Script(w, outDir, miniPdf); }
             catch (Exception e) { _failed++; Console.WriteLine("FAILED: " + e); }
             // Closing in the middle of an export: the window has to finish with OneNote and then close by itself.
             if (args.Contains("--onenote")) _ = w.SaveOneNoteFile(MainWindow.Scope.Notebook, System.IO.Path.Combine(outDir, "stopped.onepkg"));
@@ -962,6 +962,61 @@ internal static partial class UiTest
             var drawn = VisualTreeHelper.GetContentBounds(sheet.Visual); if (drawn.IsEmpty) drawn = VisualTreeHelper.GetDescendantBounds(sheet.Visual); Check(Math.Abs(drawn.Width - size.Width) < 3 && Math.Abs(drawn.Height - size.Height) < 3, $"a lying sheet fills {name} paper ({drawn})");
         }
         MainWindow.SavePictures(pdf, 2, System.IO.Path.Combine(outDir, "page.png")); Check(File.Exists(System.IO.Path.Combine(outDir, "page 2.png")), "pictures are saved");
+    }
+
+    /// <summary>Painting fast with thick pens: --thick --library EMPTY_FOLDER. Sends 200 pen messages a second and looks how far behind the window gets. Does not touch the pointer.</summary>
+    private static async Task Thick(MainWindow w)
+    {
+        w.Topmost = true; w.Activate(); var c = w.Canvas; var s = w.LibrarySettings; await Task.Delay(500); c.SetPaper(new Paper(PaperKind.Lined, 28)); c.ZoomTo(1); c.ScrollTo(0, 0);
+        var noise = new byte[200 * 200 * 4]; new Random(2).NextBytes(noise); for (int k = 3; k < noise.Length; k += 4) noise[k] = 255; var file = Environment.GetEnvironmentVariable("TEXTURE") ?? ""; if (file == "") File.WriteAllBytes(file = System.IO.Path.Combine(w.LibraryForTest.Root, "noise.png"), Pictures.ToPng(BitmapSource.Create(200, 200, 96, 96, PixelFormats.Bgra32, null, noise, 800))); var saved = w.SaveTexture(file)!;
+        double wide = c.ActualWidth - 120, high = c.ActualHeight - 120;
+        foreach (var fast in new[] { true, false }) foreach (var (name, mm, pen, tex) in new[] { ("thin pen", 0.6, 0, false), ("3 mm", 3.0, 0, false), ("10 mm", 10.0, 0, false), ("10 mm texture", 10.0, 0, true), ("10 mm marker", 10.0, 4, false) })
+        {
+            s.FastInk = fast; s.Pen = pen; var p = s.Pens[pen]; var was = (p.Width, p.Texture); p.Width = mm * Units.Mm; p.Texture = tex ? new Texture { File = saved.File, Size = 80 } : null; c.Tool = Tool.Pen; c.OpenWet(p); await Task.Delay(300);
+            var behind = new List<double>(); var work = new List<double>(); var gaps = new List<double>(); var ends = new List<double>(); var last = TimeSpan.Zero;
+            EventHandler each = (_, e) => { var now = ((RenderingEventArgs)e).RenderingTime; if (now == last) return; if (last != default) gaps.Add((now - last).TotalMilliseconds); last = now; }; CompositionTarget.Rendering += each;
+            const int strokes = 6, messages = 160; var clock = Stopwatch.StartNew();
+            for (int k = 0; k < strokes; k++)
+            {
+                // Back and forth over most of the page, five times a second, a little further down each time
+                Point At(int i) => new(60 + wide * (0.5 - 0.5 * Math.Cos(i / 200.0 * 5 * Math.Tau)), 60 + high * ((i / (double)messages + k * 0.13) % 1));
+                double start = clock.Elapsed.TotalMilliseconds; var done = new TaskCompletionSource(); var waiting = new List<(PenSample At, double Due)>();
+                _ = Task.Run(() =>
+                {
+                    for (int i = 0; i <= messages; i++)
+                    {
+                        while (clock.Elapsed.TotalMilliseconds < start + i * 5) Thread.Sleep(1); int at = i; lock (waiting) waiting.Add((new PenSample(At(at), 0.6f), clock.Elapsed.TotalMilliseconds));
+                        _ = w.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () =>
+                        {
+                            // Like Windows, which hands over everything that came in meanwhile at once.
+                            double a = clock.Elapsed.TotalMilliseconds; List<(PenSample At, double Due)> all; lock (waiting) { all = [.. waiting]; if (at != messages) waiting.Clear(); } if (at == messages && all.Count == 0) all.Add((new PenSample(At(at), 0.6f), a)); if (all.Count == 0) return; double due = all[0].Due;
+                            if (at == 0) { c.PenDown(all[0].At, false, false); all.RemoveAt(0); } if (at == messages) c.PenUp(all[^1].At); else if (all.Count > 0) c.PenMove([.. all.Select(x => x.At)]);
+                            double b = clock.Elapsed.TotalMilliseconds; (at == messages ? ends : work).Add(b - a); behind.Add(b - due); if (at == messages) done.SetResult();
+                        });
+                    }
+                });
+                await done.Task; await Task.Delay(60);
+            }
+            await Task.Delay(300); CompositionTarget.Rendering -= each; gaps.Sort(); work.Sort(); behind.Sort(); double P(List<double> l, double f) => l[(int)((l.Count - 1) * f)];
+            Console.WriteLine($"{(fast ? "fast" : "WPF "),-5}{name,-14} behind {P(behind, .5),6:0.0} / 95% {P(behind, .95),6:0.0} / most {behind[^1],6:0} ms, each message {P(work, .5),5:0.0} ms, {1000 / gaps.Average(),3:0} pictures a second, slowest {gaps[^1],5:0} ms, lifting {ends.Max(),4:0} ms");
+            if (fast) Check(P(behind, .95) < 12 && gaps.Average() < 22, $"painting fast with {name} keeps up");
+            (p.Width, p.Texture) = was; c.Page!.Change([.. c.Page.Items], []); await Task.Delay(200);
+        }
+        s.FastInk = true;
+        // A page that is already painted full
+        foreach (var (name, tex) in new[] { ("plain", (Texture?)null), ("with a texture", new Texture { File = saved.File, Size = 80 }) })
+        {
+            double z = 1; var full = Enumerable.Range(0, 40).Select(k => (Item)new StrokeItem { Width = 10 * Units.Mm, Texture = tex, Color = Presets.Main[k % 30], Z = z++, Points = [.. Enumerable.Range(0, 160).SelectMany(i => new[] { (float)(60 + wide * (0.5 - 0.5 * Math.Cos(i / 200.0 * 5 * Math.Tau))), (float)(60 + k * 30 + i * 2.5), 0.3f + 0.4f * (float)Math.Abs(Math.Sin(i / 20.0)) })] }).ToList();
+            var add = Stopwatch.StartNew(); c.Page!.Change([], full); double added = add.Elapsed.TotalMilliseconds; await Task.Delay(1000);
+            foreach (var (what, act) in new (string, Action<int>)[] { ("scrolling", i => c.GlideBy(new(i < 45 ? 4 : -4, i < 45 ? 12 : -12), true)), ("zooming", i => { if (i % 8 == 0) c.ZoomBy(i < 45 ? 1.12 : 1 / 1.12, new(400, 300)); }), ("with all selected", i => { if (i == 0) c.SelectAll(); c.GlideBy(new(0, i < 45 ? 12 : -12), true); }) })
+            {
+                c.ZoomTo(1); c.ScrollTo(0, 0); await Task.Delay(300); var gaps = new List<double>(); var last = TimeSpan.Zero; int n = 0;
+                EventHandler each = (_, e) => { var now = ((RenderingEventArgs)e).RenderingTime; if (now == last) return; if (last != default) gaps.Add((now - last).TotalMilliseconds); last = now; act(n++); };
+                CompositionTarget.Rendering += each; await Task.Delay(1600); CompositionTarget.Rendering -= each; gaps.Sort();
+                Console.WriteLine($"40 long thick strokes, {name}, {what}: {1000 / gaps.Average():0} pictures a second, slowest {gaps[^1]:0} ms (added in {added:0} ms)"); Check(1000 / gaps.Average() > 30, $"a page painted full is fluid: {name}, {what}");
+            }
+            c.ClearSelection(); c.Page.Change([.. c.Page.Items], []); await Task.Delay(200);
+        }
     }
 
     /// <summary>Speed only: run with  --perf --library EMPTY_FOLDER. Does not touch the pointer.</summary>
