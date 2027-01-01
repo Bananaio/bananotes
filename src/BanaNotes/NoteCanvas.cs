@@ -68,7 +68,7 @@ public sealed partial class NoteCanvas : FrameworkElement
 
     public void Attach(Library library)
     {
-        _library = library; _render = new RenderQueue(Dispatcher);
+        _library = library; Textures.Folder = System.IO.Path.Combine(library.Root, "assets"); _render = new RenderQueue(Dispatcher);
     }
 
     protected override int VisualChildrenCount => _children.Length;
@@ -195,7 +195,7 @@ public sealed partial class NoteCanvas : FrameworkElement
         using var dc = v.RenderOpen();
         switch (i)
         {
-            case StrokeItem s: s.Ink.Draw(dc); break;
+            case StrokeItem s: s.Draw(dc); break;
             case ShapeItem s: dc.DrawGeometry(null, s.Pen, s.Outline); break;
             case TextItem t: t.Draw(dc); break;
             case MediaItem m: DrawMedia(m, dc); break;
@@ -300,14 +300,35 @@ public sealed partial class NoteCanvas : FrameworkElement
     private void DrawPaper()
     {
         using var dc = _paper.RenderOpen();
-        var paper = _page?.Paper;
-        dc.DrawRectangle(paper == null ? Brushes.White : Frozen(paper.Color), null, new Rect(0, 0, ActualWidth, ActualHeight));
-        if (paper == null || paper.Kind == PaperKind.Blank) return;
+        if (_page?.Paper is { } paper) DrawPaper(dc, paper, RenderSize, _x, _y, _zoom, _shift, VisualTreeHelper.GetDpi(this).DpiScaleX, !Zooming);
+        else dc.DrawRectangle(Brushes.White, null, new Rect(RenderSize));
+    }
+
+    /// <summary>The colour or texture of a page, in page units.</summary>
+    internal static void FillPaper(DrawingContext dc, Paper paper, Rect area, double scale)
+    {
+        dc.DrawRectangle(Frozen(paper.Color), null, area);
+        if (paper.Texture is not { } t || Textures.Brush(paper.Color, t, scale) is not ImageBrush b) return;
+        if (t.Strength < 1) dc.PushOpacity(t.Strength);
+        dc.DrawRectangle(b, null, area);
+        if (t.Strength < 1) dc.Pop();
+    }
+
+    /// <summary>Paper with its lines. x and y are the corner of the page that shows, and shift is the same in pixels that fit the screen.</summary>
+    internal static void DrawPaper(DrawingContext dc, Paper paper, Size size, double _x, double _y, double _zoom, Vector _shift, double dpi, bool sharp)
+    {
+        double ActualWidth = size.Width, ActualHeight = size.Height;
+        if (paper.Texture == null) dc.DrawRectangle(Frozen(paper.Color), null, new Rect(size));
+        else
+        {
+            dc.PushTransform(new MatrixTransform(_zoom, 0, 0, _zoom, _shift.X, _shift.Y));
+            FillPaper(dc, paper, new Rect(-_shift.X / _zoom, -_shift.Y / _zoom, size.Width / _zoom, size.Height / _zoom), _zoom * dpi); dc.Pop();
+        }
+        if (paper.Kind == PaperKind.Blank) return;
         var rule = new SolidColorBrush(paper.LineColor); rule.Freeze();
         double step = paper.Spacing;
         while (step * _zoom < 7) step *= 2;
-        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        double Px(double v, double shift) => Zooming ? v + shift : (Math.Round(v * dpi) + 0.5) / dpi + shift;
+        double Px(double v, double shift) => !sharp ? v + shift : (Math.Round(v * dpi) + 0.5) / dpi + shift;
         double firstY = PaperTop + Math.Max(0, Math.Ceiling((_y - PaperTop) / step)) * step, firstX = Math.Ceiling(_x / step) * step;
         double bottom = _y + ActualHeight / _zoom, right = _x + ActualWidth / _zoom;
         var pen = new Pen(rule, 1 / dpi * (dpi >= 1.5 ? 2 : 1)); pen.Freeze();

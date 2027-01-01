@@ -57,9 +57,12 @@ public partial class MainWindow
     /// <summary>The empty space of the list of pages.</summary>
     private bool InPageSpace(object? source)
     {
+        return _section != null && InSpaceOf(source, Settings.Sidebar == SidebarStyle.OneColumn ? NotebookScroll : PageColumn);
+    }
+    private static bool InSpaceOf(object? source, FrameworkElement place)
+    {
         var around = Outward(source).ToList();
-        if (_section == null || around.Any(x => x is ButtonBase or ScrollBar or TextBoxBase || x is DockPanel { ContextMenu: not null })) return false;
-        return around.Contains(Settings.Sidebar == SidebarStyle.OneColumn ? NotebookScroll : PageColumn);
+        return around.Contains(place) && !around.Any(x => x is ButtonBase or ScrollBar or TextBoxBase or ListBoxItem || x is DockPanel { ContextMenu: not null });
     }
 
     // ---- new, close, move, delete --------------------------------------------------------------
@@ -106,25 +109,46 @@ public partial class MainWindow
     protected override void OnContextMenuOpening(ContextMenuEventArgs e)
     {
         base.OnContextMenuOpening(e);
-        if (e.Handled || _section == null) return;
+        if (e.Handled) return;
         if (PageAt(e.OriginalSource) is not { } p)
         {
-            if (InPageSpace(e.OriginalSource)) { e.Handled = true; OpenMenu(("New page", () => NewPageAt(null))); }
-            return;
+            bool pages = InPageSpace(e.OriginalSource), books = InSpaceOf(e.OriginalSource, NotebookScroll); if (!pages && !books) return;
+            var space = new List<object>(); if (pages) space.Add(Pick("New page", () => NewPageAt(null)));
+            var book = _library.Data.Notebooks.Find(n => n.Sections.Contains(_section!)) ?? _library.Data.Notebooks.LastOrDefault();
+            if (books) { if (book != null) space.Add(Pick($"New section in {Short(book.Name)}…", () => NewSection(book))); space.Add(Pick("New notebook…", NewNotebook)); }
+            e.Handled = true; ShowMenu(space); return;
         }
+        if (_section == null) return;
         e.Handled = true;
         var chosen = ChosenPages; if (!chosen.Contains(p)) chosen = [p];
         int count = PageTree.Tops(_section.Pages, chosen).Sum(t => PageTree.Family(_section.Pages, t).Count);
-        var items = new List<(string, Action)> { ("New page", () => NewPageAt(p)) };
-        if (p.Level < PageTree.Deepest) items.Add(("New page inside this one", () => NewPageAt(p, true)));
-        if (chosen.Count == 1) items.Add(("Rename…", () => RenamePage(p)));
-        items.Add((count == 1 ? "Delete page" : chosen.Count == 1 ? $"Delete page and {count - 1} inside" : $"Delete {count} pages", () => DeletePages(chosen)));
-        OpenMenu([.. items]);
+        var items = new List<object> { Pick("New page", () => NewPageAt(p)) };
+        if (p.Level < PageTree.Deepest) items.Add(Pick("New page inside this one", () => NewPageAt(p, true)));
+        if (chosen.Count == 1) items.Add(Pick("Rename…", () => RenamePage(p)));
+        // Changes that go for everything that is chosen.
+        var all = WithHidden(chosen); var tops = PageTree.Tops(_section.Pages, chosen); bool one = all.Count == 1;
+        items.Add(new Separator());
+        items.Add(Pick(one ? "Paper and colour…" : $"Paper and colour of {all.Count} pages…", () => PagePapers(all, RowOf(p))));
+        items.Add(Pick(one ? "Duplicate" : $"Duplicate {all.Count} pages", () => DuplicatePages(all)));
+        items.Add(Pick("Move to", null, null, true, MoveItems(tops)));
+        items.Add(Pick(one ? "Export…" : $"Export {all.Count} pages…", () => { SelectPages(chosen); OpenFile("Export", true); }));
+        items.Add(Pick(one ? "Print…" : $"Print {all.Count} pages…", () => { SelectPages(chosen); OpenFile("Print", true); }));
+        items.Add(new Separator());
+        items.Add(Pick(count == 1 ? "Delete page" : chosen.Count == 1 ? $"Delete page and {count - 1} inside" : $"Delete {count} pages", () => DeletePages(chosen)));
+        ShowMenu(items);
+    }
+
+    /// <summary>Every section, by notebook, to move pages to.</summary>
+    private IEnumerable<object> MoveItems(List<PageRef> tops)
+    {
+        object To(Section s) => Pick(s.Name, () => DropPages(tops, new(s, null, -1, 0, null)), new Border { Width = 5, Height = 15, CornerRadius = new CornerRadius(2), Background = Textures.Chip(s.Color, s.Texture, 20) }, s != _section);
+        var books = _library.Data.Notebooks.Where(n => n.Sections.Count > 0).ToList();
+        return books.Count == 1 ? books[0].Sections.Select(To) : books.Select(n => (object)Pick(n.Name, null, null, true, n.Sections.Select(To)));
     }
 
     // ---- choosing and dragging with the pointer ------------------------------------------------
 
-    private enum Grip { None, Page, Space }
+    private enum Grip { None, Page, Space, Book }
     /// <summary>Where dragged pages would go: into another section, in or out where they are, or in front of a place in the list.</summary>
     private sealed record Goal(Section? Section, int? Steps, int At, int Level, PageRef? Unfold);
 
@@ -141,7 +165,9 @@ public partial class MainWindow
 
     private void Browse_Down(object sender, MouseButtonEventArgs e)
     {
-        if (_section == null || _grip != Grip.None || Outward(e.OriginalSource).Any(x => x is ButtonBase or ScrollBar)) return;
+        if (_grip != Grip.None) return;
+        if (BookAt(e.OriginalSource) is { } book) { e.Handled = true; HoldBook(book, e.GetPosition(Browse)); return; }
+        if (_section == null || Outward(e.OriginalSource).Any(x => x is ButtonBase or ScrollBar)) return;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var p = PageAt(e.OriginalSource);
         if (p == null && (!InPageSpace(e.OriginalSource) || Pages.Items.Count == 0)) return;
@@ -189,6 +215,7 @@ public partial class MainWindow
                 if (_gripMoving.Count == 0) { EndGrip(); return; }
                 foreach (var p in _gripMoving) if (RowOf(p) is { } row) row.Opacity = 0.55;
             }
+            else if (_grip == Grip.Book) _gripBook!.Opacity = 0.55;
             _gripTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(25), DispatcherPriority.Input, (_, _) => GripScroll(), Dispatcher);
         }
         FollowGrip(at);
@@ -197,13 +224,13 @@ public partial class MainWindow
     /// <summary>Near the top and bottom the list scrolls along.</summary>
     private void GripScroll()
     {
-        if (PageScroll is not { } s) return;
+        if ((_grip == Grip.Book ? NotebookScroll : PageScroll) is not { } s) return;
         var at = Mouse.GetPosition(Browse); var box = Place(s); double by = at.Y < box.Top + 22 ? -9 : at.Y > box.Bottom - 22 ? 9 : 0;
         if (by == 0 || at.X < box.Left || by < 0 && s.VerticalOffset <= 0 || by > 0 && s.VerticalOffset >= s.ScrollableHeight) return;
         s.ScrollToVerticalOffset(s.VerticalOffset + by); s.UpdateLayout(); FollowGrip(at);
     }
 
-    private void FollowGrip(Point at) { if (_grip == Grip.Space) FollowBand(at); else FollowPages(at); }
+    private void FollowGrip(Point at) { if (_grip == Grip.Space) FollowBand(at); else if (_grip == Grip.Book) FollowBook(at); else FollowPages(at); }
 
     private static void Show(FrameworkElement mark, Rect? r)
     {
@@ -276,8 +303,14 @@ public partial class MainWindow
     {
         if (_grip == Grip.None) return;
         e.Handled = true;
-        var (grip, moved, p, goal, tops) = (_grip, _gripMoved, _gripPage, _goal, _gripTops); bool was = _gripWasChosen;
+        var (grip, moved, p, goal, tops) = (_grip, _gripMoved, _gripPage, _goal, _gripTops); bool was = _gripWasChosen; var (held, to) = (_gripBook?.Tag, _bookGoal);
         EndGrip();
+        if (grip == Grip.Book)
+        {
+            if (moved) { if (to != null) DropBook(held!, to.Value); }
+            else if (held is Section s && s != _section) OpenSection(s);
+            return;
+        }
         if (grip == Grip.Space)
         {
             if (!moved) SelectOpenPage();
@@ -298,6 +331,7 @@ public partial class MainWindow
         if (_grip == Grip.None) return;
         _grip = Grip.None; _goal = null; _gripTimer?.Stop(); _gripTimer = null; Marks.Visibility = Visibility.Collapsed;
         foreach (var p in _gripMoving) if (RowOf(p) is { } row) { row.ClearValue(OpacityProperty); row.ClearValue(MarginProperty); }
+        _gripBook?.ClearValue(OpacityProperty); _gripBook = null; _bookGoal = null;
         _gripMoving = []; _gripTops = [];
         if (Browse.IsMouseCaptured) Browse.ReleaseMouseCapture();
     }
@@ -324,5 +358,59 @@ public partial class MainWindow
         }
         ShowSidebar(g.Section == null);
         if (g.Section == null) { SelectPages(tops); UpdateLayout(); RowOf(tops[0])?.Focus(); }
+    }
+
+    // ---- dragging sections and notebooks -----------------------------------------------------------
+
+    private FrameworkElement? _gripBook;
+    /// <summary>The notebook a section goes into, or null when a notebook is moved, and the place in the list.</summary>
+    private (Notebook? Book, int At)? _bookGoal;
+
+    /// <summary>The row of a section or notebook, unless something on it has its own use, such as the plus.</summary>
+    private static FrameworkElement? BookAt(object? source)
+    {
+        foreach (var d in Outward(source)) { if (d is FrameworkElement { Tag: Section or Notebook } row) return row; if (d is ButtonBase or ScrollBar or ListBoxItem) return null; }
+        return null;
+    }
+
+    private void HoldBook(FrameworkElement row, Point at)
+    {
+        _grip = Grip.Book; _gripBook = row; _gripFrom = at; _gripMoved = false; row.Focus();
+        if (!Browse.CaptureMouse()) EndGrip();
+    }
+
+    private void FollowBook(Point at)
+    {
+        _bookGoal = null; Rect? gap = null; var room = Place(NotebookScroll); var books = _library.Data.Notebooks; var what = _gripBook!.Tag;
+        if (at.X > room.Left - 40 && at.X < room.Right + 60)
+        {
+            // Every place it could go, with its height on the screen.
+            var rows = Notebooks.Children.OfType<FrameworkElement>().Where(x => x.Tag is Section or Notebook).ToList(); var places = new List<(Notebook? Book, int At, double Y)>();
+            double end = Notebooks.Children.OfType<FrameworkElement>().Where(x => x.IsVisible).Select(x => Place(x).Bottom).DefaultIfEmpty(room.Top).Max(); Notebook? book = null; int n = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (what is Notebook) { if (rows[i].Tag is Notebook b) places.Add((null, books.IndexOf(b), Place(rows[i]).Top - 2)); continue; }
+                if (rows[i].Tag is Notebook next) (book, n) = (next, 0); else n++;
+                // Pages can be listed below the open section, and a new place is below them. The last place of a notebook keeps clear of the next one.
+                places.Add((book, n, i + 1 == rows.Count ? end : rows[i + 1].Tag is Notebook ? Place(rows[i + 1]).Top - rows[i + 1].Margin.Top : Place(rows[i + 1]).Top));
+            }
+            if (what is Notebook) places.Add((null, books.Count, end));
+            double y = Math.Clamp(at.Y, room.Top, room.Bottom); var best = places.MinBy(p => Math.Abs(p.Y - y));
+            int now = what is Notebook m ? books.IndexOf(m) : best.Book?.Sections.IndexOf((Section)what) ?? -1;
+            if (places.Count > 0 && !(now >= 0 && (best.At == now || best.At == now + 1))) { _bookGoal = (best.Book, best.At); gap = new Rect(room.Left + 2, Math.Clamp(best.Y, room.Top + 4, room.Bottom - 4) - 4, Math.Max(10, room.Width - 6), 8); }
+        }
+        Show(GapMark, gap); CountMark.Visibility = Visibility.Visible; CountText.Text = Short((what as Section)?.Name ?? ((Notebook)what).Name);
+        System.Windows.Controls.Canvas.SetLeft(CountMark, at.X + 14); System.Windows.Controls.Canvas.SetTop(CountMark, at.Y + 14);
+    }
+
+    private void DropBook(object what, (Notebook? Book, int At) to)
+    {
+        if (what is Notebook n) { var all = _library.Data.Notebooks; int was = all.IndexOf(n); all.RemoveAt(was); all.Insert(to.At > was ? to.At - 1 : to.At, n); }
+        else if (what is Section s && to.Book is { } book && _library.Data.Notebooks.Find(x => x.Sections.Contains(s)) is { } from)
+        {
+            int was = from.Sections.IndexOf(s); from.Sections.RemoveAt(was); book.Sections.Insert(from == book && to.At > was ? to.At - 1 : to.At, s);
+            if (from != book) Say($"{s.Name} moved to {book.Name}.");
+        }
+        SaveList(); ShowSidebar(true); BookRow(what)?.Focus();
     }
 }

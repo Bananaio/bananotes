@@ -32,6 +32,7 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 | Paper | Plain, lined, squared or dotted, with your own spacing and colours. Can be made the default for new pages |
 | Mouse | Once a pen has been used, the mouse points and selects instead of drawing: over text it selects text, and dragging on an empty spot draws a selection frame. Double-click and keep holding to draw a frame anywhere. Pen settings can turn mouse drawing back on |
 | Straight line | Hold the pen still at the end of a stroke, or hold Shift. Lines that are almost level or upright are held exactly there. Pen settings has the strength, and 45°, 30° and 15° as well, or turns it off |
+| Straight moves | Pictures and PDF pages you drag almost exactly up, down or sideways stay on a straight line, and a thin line shows it. Shift always keeps them on it. Pen settings has the strength, and can turn it on for everything or off |
 | PDFs | Use the PDF button, or drop or paste a file. Pages are added one below the other |
 | Part of a PDF | **Copy area**: drag a frame, then Ctrl+V. Or select a page and choose **Crop** to cut it, or **Copy this area** to leave it as it is. Crops stay sharp and can be reopened |
 | Make room | The up/down arrow tool: drag down to push everything below, or up to close a gap |
@@ -46,9 +47,11 @@ The eraser end of the pen erases. The side button is a lasso; you can change tha
 | Fullscreen | F11. The bar at the top shows undo, redo, your pens and the eraser. The three dots switch it to all tools or to nothing, and add more to it. It can be arranged like the other bars |
 | Pens | The plus next to the pens adds one. Right-click a pen to change, duplicate, move or remove it. Removed pens can be brought back |
 | Pages inside pages | Drag a page to the right, or drop it on another page, to put it inside. There are three positions. The small arrow hides and shows the pages inside, and moving or deleting a page takes them along |
-| Several pages | Ctrl or Shift and click, or draw a frame from an empty spot in the list. Then drag them, also onto another section, or right-click |
+| Several pages | Ctrl or Shift and click, or draw a frame from an empty spot in the list. Then drag them, also onto another section, or right-click to change the paper and colour of all of them, or to duplicate, move, export, print or delete them |
+| Notebooks and sections | Right-click for a new section, a name or a colour. Hold one and drag it to its new place. Sections can go to another notebook. Notebooks show their colour on the whole row or as a small book |
 | My tools (beta) | A toolbar of your own. Add pens and tools with the plus or a right-click, and rename the tab |
 | Colours and sizes | Every colour panel starts with the last 10 colours you used, separately for ink and for pages. Unusual sizes are remembered too |
+| Textures (experimental) | Every colour panel for pens, ink, pages, notebooks and sections has **Add a texture**. It repeats a picture with a pattern in place of a colour, in the size you choose. On pages it can also be softer. In OneNote files it becomes one colour |
 | Moving around | On a touchpad, the page follows two fingers directly in every direction, glides on when you let go, and pinching zooms. With a wheel, scrolling and zooming glide |
 | Export | A page, a section or a whole notebook as A4 PDF, long PDF or OneNote file. A single page also as a picture. A4 can be portrait, landscape, or automatic, which picks for each page: landscape for slides and wide notes. In landscape, slides fill a sheet each |
 | Import | Pages from OneNote, see below |
@@ -121,6 +124,8 @@ This builds, runs the checks and writes `dist\BanaNotes`. To test the real windo
 | `MainWindow.Bars.cs`, `MainWindow.Arrange.cs` | What is on the toolbars, and moving it around |
 | `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written, straight to the screen |
 | `SelectArea.cs` | How the selection area looks and what it takes |
+| `Textures.cs`, `MainWindow.Colors.cs` | Pictures used as colours, and the colours of notebooks and sections |
+| `MainWindow.Paper.cs` | The paper of one page or several |
 | `NoteCanvas.Motion.cs`, `Fingers.cs` | Fluid scrolling and zooming, and two fingers on a touchpad |
 | `Panels.cs` | Number boxes and ready-made colours |
 | `Library.cs`, `PageDoc.cs`, `Models.cs` | Files, search, undo, and what a page holds |

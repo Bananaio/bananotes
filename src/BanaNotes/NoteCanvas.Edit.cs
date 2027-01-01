@@ -110,6 +110,30 @@ public sealed partial class NoteCanvas
         return true;
     }
 
+    /// <summary>
+    /// Helps to move things exactly up, down or sideways. Up to the strength, in pixels on the screen, they stay on the line they started from. Between that
+    /// and twice as much they catch up, so nothing jumps. A short way holds less, or nothing could be moved a little to the side.
+    /// </summary>
+    internal static Vector HoldStraight(Vector by, double strength)
+    {
+        if (!(strength > 0)) return by;
+        bool level = Math.Abs(by.X) >= Math.Abs(by.Y); double along = Math.Abs(level ? by.X : by.Y), off = level ? by.Y : by.X, far = Math.Abs(off), hold = Math.Min(strength, along * 0.3);
+        double left = far <= hold ? 0 : far < hold * 2 ? Math.Sign(off) * 2 * (far - hold) : off;
+        return level ? new Vector(by.X, left) : new Vector(left, by.Y);
+    }
+
+    /// <summary>The way things are moved: Shift keeps them on a straight line, otherwise the setting helps with it.</summary>
+    private Vector StraightMove(Vector v)
+    {
+        var s = _library.Settings; bool help = s.HoldMoves == HoldMoves.All || s.HoldMoves == HoldMoves.Pictures && Selected.Any(i => i is MediaItem);
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) v = Math.Abs(v.X) >= Math.Abs(v.Y) ? new Vector(v.X, 0) : new Vector(0, v.Y);
+        else if (help) v = HoldStraight(v * _zoom, s.HoldMoveStrength) / _zoom;
+        else { _onLine = false; return v; }
+        _onLine = (v.X == 0) != (v.Y == 0); return v;
+    }
+    /// <summary>What is moved is exactly level with or above where it was, which a thin line shows.</summary>
+    private bool _onLine;
+
     /// <summary>Keeps things from being dragged off the top or left edge, where they could not be reached.</summary>
     private Vector LimitMove(Vector v)
     {
@@ -182,12 +206,14 @@ public sealed partial class NoteCanvas
     public void BringToFront() { double z = _page!.NextZ(); Replace(i => i with { Z = z++ }); }
     public void SendToBack() { double z = _page!.LowestZ() - Selected.Count; Replace(i => i with { Z = z++ }); }
 
-    public void Recolor(string color)
+    public void Recolor(string color) => Recolor(color, null);
+    /// <summary>Text only takes the colour, which for a texture is its average.</summary>
+    public void Recolor(string color, Texture? texture)
     {
         if (_editor != null) { _editorLook = _editorLook.WithColor(color); _lookChanged = true; ShowEditorLook(); return; }
         Replace(i => i switch
         {
-            StrokeItem s => s with { Color = color }, ShapeItem s => s with { Color = color }, TextItem t => t.WithColor(color), _ => i
+            StrokeItem s => s with { Color = color, Texture = texture }, ShapeItem s => s with { Color = color, Texture = texture }, TextItem t => t.WithColor(color), _ => i
         });
     }
 
@@ -213,6 +239,7 @@ public sealed partial class NoteCanvas
 
     private static readonly Brush Accent = Frozen("#2F6FDE"), AccentSoft = Frozen("#1A2F6FDE"), Dim = Frozen("#80262A22"), FoundBrush = Frozen("#80FFC400");
     private static readonly Pen Solid = FrozenPen(Accent, 1.4);
+    private static readonly Pen StraightLine = FrozenPen(Accent, 1);
     private static readonly Brush TextBrush = Frozen("#592F6FDE");
     private static Pen FrozenPen(Brush b, double w) { var p = new Pen(b, w); p.Freeze(); return p; }
 
@@ -249,6 +276,11 @@ public sealed partial class NoteCanvas
         if (_gesture == Gesture.TextWidth && Selected is [TextItem t] && _factor >= 40) b = (t with { W = _factor }).Bounds;
         if (_preview != null) b = _preview.TransformBounds(b);
         var v = Padded(ToView(b));
+        if (_gesture == Gesture.Move && _moved && _onLine)
+        {
+            var from = Center(ToView(SelectionBounds)); var to = from + _moveBy * _zoom;
+            dc.DrawLine(StraightLine, from, to); dc.DrawEllipse(Accent, null, from, 2.5, 2.5);
+        }
         area.DrawFrame(dc, v, back);
         if (_gesture is Gesture.Move or Gesture.TextWidth) return;
         foreach (var h in Handles(v)) area.DrawGrip(dc, h);
@@ -434,7 +466,7 @@ public sealed partial class NoteCanvas
         using (var dc = v.RenderOpen())
         {
             dc.PushTransform(new MatrixTransform(k, 0, 0, k, -b.X * k, -b.Y * k));
-            dc.DrawRectangle(Frozen(_page?.Paper.Color ?? "#FFFFFF"), null, b);
+            FillPaper(dc, PaperNow, b, k);
             foreach (var i in items.OrderBy(PdfExport.Layer).ThenBy(i => i.Z))
                 switch (i)
                 {
@@ -447,7 +479,7 @@ public sealed partial class NoteCanvas
                         catch (Exception e) when (e is IOException or InvalidDataException or NotSupportedException or FileFormatException) { }
                         break;
                     case StrokeItem s:
-                        dc.PushOpacity(s.Highlighter ? HighlighterOpacity : 1); s.Ink.Draw(dc); dc.Pop(); break;
+                        dc.PushOpacity(s.Highlighter ? HighlighterOpacity : 1); s.Draw(dc); dc.Pop(); break;
                     case ShapeItem s: dc.DrawGeometry(null, s.Pen, s.Outline); break;
                     case TextItem t: t.Draw(dc); break;
                 }
@@ -595,6 +627,7 @@ public sealed partial class NoteCanvas
     /// <summary>Puts the keyboard back where it belongs after a panel or number box had it.</summary>
     public void ReturnFocus() => Dispatcher.BeginInvoke(() => { if (_editor != null) _editor.Focus(); else Focus(); }, System.Windows.Threading.DispatcherPriority.Input);
     public string SelectedColor => _editor != null ? _editorLook.Color : Selected.Select(i => i switch { StrokeItem s => s.Color, ShapeItem s => s.Color, TextItem t => t.Color, _ => null }).FirstOrDefault(c => c != null) ?? "#1B1B1B";
+    public Texture? SelectedTexture => _editor != null ? null : Selected.Select(i => (i as StrokeItem)?.Texture ?? (i as ShapeItem)?.Texture).FirstOrDefault(t => t != null);
     public TextItem TextLook => _editor != null ? _editorLook : Selected.OfType<TextItem>().FirstOrDefault() ?? _editorLook;
 
     private void StartText(Point at) => OpenEditor(null, new TextItem

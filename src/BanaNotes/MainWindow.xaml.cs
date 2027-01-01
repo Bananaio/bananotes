@@ -147,7 +147,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Reads a page once everything is written, since it may have been changed a moment ago.</summary>
-    private PageDoc? ReadPage(Guid id) { _saving.Wait(); return _library.OpenPage(id); }
+    private PageDoc? ReadPage(Guid id) { WritePapers(); _saving.Wait(); return _library.OpenPage(id); }
 
     /// <summary>The page in memory, read first if needed. Null if it can't be read.</summary>
     private PageDoc? DocOf(PageRef p)
@@ -176,7 +176,7 @@ public partial class MainWindow : Window
     private void SaveNow()
     {
         if (Canvas.IsBusy) { _saveTimer.Start(); return; }
-        _saveTimer.Stop();
+        _saveTimer.Stop(); WritePapers();
         foreach (var d in _unsaved.ToList())
         {
             _unsaved.Remove(d);
@@ -230,19 +230,10 @@ public partial class MainWindow : Window
     private void ShowSidebar(bool stay = false)
     {
         bool listFocused = Pages.IsKeyboardFocusWithin; UIElement? open = null;
-        Notebooks.Children.Clear();
+        Notebooks.Children.Clear(); _dress.Clear();
         foreach (var n in _library.Data.Notebooks)
         {
-            var row = new DockPanel { Margin = new Thickness(0, Look.Size(10, 6, 2), 0, Look.Size(3, 2, 0)) };
-            var add = new IconButton { Icon = "plus", ToolTip = $"New section in {n.Name}", Height = Look.Size(34, 28, 24), MinWidth = Look.Size(34, 28, 24), Focusable = true };
-            add.Click += (_, _) => NewSection(n);
-            DockPanel.SetDock(add, Dock.Right); row.Children.Add(add);
-            row.Children.Add(new TextBlock { Text = n.Name, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(4, 0, 0, 0), ToolTip = n.Name });
-            row.Background = Brushes.Transparent;
-            row.ContextMenu = Menu(("Rename…", () => { if (Ask.For(this, "Rename notebook", n.Name) is { } t) { n.Name = t; SaveList(); ShowSidebar(); } }),
-                ("New section…", () => NewSection(n)), ("Move up", () => Shift(_library.Data.Notebooks, n, -1)), ("Move down", () => Shift(_library.Data.Notebooks, n, 1)),
-                ("Delete notebook", () => { Forget(n.Sections.SelectMany(s => s.Pages)); _library.DeleteNotebook(n); AfterDelete(n.Sections.Contains(_section!), "Notebook"); }));
-            Notebooks.Children.Add(row);
+            Notebooks.Children.Add(NotebookRow(n));
             foreach (var s in n.Sections) { var b = SectionButton(n, s); Notebooks.Children.Add(b); if (s == _section) open = b; }
         }
         PlacePages(open);
@@ -256,20 +247,6 @@ public partial class MainWindow : Window
         NewPageButton.IsEnabled = _section != null; ShowUndo();
         NoPage.Visibility = _current == null ? Visibility.Visible : Visibility.Collapsed;
         Title = _current == null ? "BanaNotes" : $"{(_current.Title == "" ? "Untitled page" : _current.Title)} – BanaNotes";
-    }
-
-    private Button SectionButton(Notebook n, Section s)
-    {
-        var b = new IconButton { Label = s.Name, On = s == _section && Settings.Sidebar != SidebarStyle.OneColumn, FontWeight = s == _section && Settings.Sidebar == SidebarStyle.OneColumn ? FontWeights.SemiBold : FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Stretch, Height = Look.Size(42, 34, 26), Tag = s, ToolTip = s.Name };
-        // A coloured tab, like the dividers in a ring binder.
-        var row = new Grid(); row.Children.Add(new Border { Width = 5, Height = Look.Size(24, 20, 16), CornerRadius = new CornerRadius(2.5), Background = NoteCanvas.Frozen(s.Color), HorizontalAlignment = HorizontalAlignment.Left });
-        row.Children.Add(new TextBlock { Text = s.Name, Margin = new Thickness(14, 0, 0, 1), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-        b.Template = (ControlTemplate)FindResource("SectionTemplate"); b.Content = row;
-        b.Click += (_, _) => { if (_section != s) OpenSection(s); };
-        b.ContextMenu = Menu(("Rename…", () => { if (Ask.For(this, "Rename section", s.Name) is { } t) { s.Name = t; SaveList(); ShowSidebar(); } }),
-            ("Move up", () => Shift(n.Sections, s, -1)), ("Move down", () => Shift(n.Sections, s, 1)),
-            ("Delete section", () => { Forget(s.Pages); _library.DeleteSection(n, s); AfterDelete(s == _section, "Section"); }));
-        return b;
     }
 
     private void Shift<T>(List<T> list, T item, int by)
@@ -292,16 +269,18 @@ public partial class MainWindow : Window
         ShowSidebar(); Say($"{what} moved to the bin. You can restore it under File.");
     }
 
-    private void NewNotebook_Click(object sender, RoutedEventArgs e)
+    private void NewNotebook_Click(object sender, RoutedEventArgs e) => NewNotebook();
+    private void NewNotebook()
     {
         if (Ask.For(this, "New notebook", "", "Name, for example a course or semester") is not { } name) return;
         var n = _library.AddNotebook(name); _library.AddPage(n.Sections[0]); OpenSection(n.Sections[0]);
     }
 
-    private void NewSection(Notebook n)
+    /// <param name="after">The new section comes below this one, or at the end.</param>
+    private void NewSection(Notebook n, Section? after = null)
     {
         if (Ask.For(this, $"New section in {n.Name}", "", "Name, for example a topic") is not { } name) return;
-        var s = _library.AddSection(n, name); _library.AddPage(s); OpenSection(s);
+        var s = _library.AddSection(n, name, after == null ? -1 : n.Sections.IndexOf(after) + 1); _library.AddPage(s); OpenSection(s);
     }
 
     private void NewPage_Click(object sender, RoutedEventArgs e) => NewPage();
@@ -408,7 +387,8 @@ public partial class MainWindow : Window
         foreach (var c in content) OptionsBody.Children.Add(c);
         OptionsBody.Width = Look.Size(330, 290, 256);
         OptionsScroll.MaxHeight = Math.Max(240, ActualHeight - 130);
-        Options.PlacementTarget = near; Options.IsOpen = true;
+        Options.PlacementTarget = near; Options.Placement = near == Browse ? PlacementMode.Right : PlacementMode.Bottom; Options.PlacementRectangle = near == Browse ? _beside : Rect.Empty;
+        Options.IsOpen = true;
     }
 
     private static TextBlock Head(string t, bool first = false) => new() { Text = t, Style = (Style)Application.Current.FindResource("Head"), Margin = new Thickness(0, first ? 0 : Look.Size(19, 14, 8), 0, Look.Size(8, 6, 3)) };
@@ -428,7 +408,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// The last colours used, ready-made colours, and the pipette. <paramref name="last"/> is the list of last colours this belongs to.
     /// </summary>
-    private UIElement Palette(IEnumerable<string[]> groups, string current, Action<string> choose, List<string> last, Action? automatic = null, string automaticName = "Automatic")
+    private UIElement Palette(IEnumerable<string[]> groups, string current, Action<string> choose, List<string> last, Action? automatic = null, string automaticName = "Automatic", Skin? skin = null)
     {
         var all = new List<Button>(); var body = new StackPanel();
         void Mark(string? c) { foreach (var x in all) x.BorderThickness = new Thickness(string.Equals((string)x.Tag, c, StringComparison.OrdinalIgnoreCase) ? 2.5 : 0); }
@@ -441,7 +421,7 @@ public partial class MainWindow : Window
                 var b = Cell(Presets.Name(c), c);
                 b.Click += (_, _) =>
                 {
-                    choose(c); Remember(last, c, SameColor);
+                    choose(c); Remember(last, c, SameColor); if (skin != null) { skin.Now = null; skin.Show?.Invoke(); }
                     // Colours in the row of last ones keep their place while it is open, so a second click hits the same colour.
                     if (!again) ShowLast();
                     Mark(c);
@@ -456,8 +436,8 @@ public partial class MainWindow : Window
         double gap = 0;
         foreach (var g in groups) { var p = Grid(gap); Fill(p, g, false); body.Children.Add(p); gap = 6; }
         // A colour from an older note or version, so there is always one with a ring.
-        if (current != "" && !all.Any(b => SameColor((string)b.Tag, current))) { var p = Grid(gap); Fill(p, [current], false); body.Children.Add(p); }
-        Mark(automatic != null && current == "" ? null : current);
+        if (current != "" && skin?.Now == null && !all.Any(b => SameColor((string)b.Tag, current))) { var p = Grid(gap); Fill(p, [current], false); body.Children.Add(p); }
+        Mark(automatic != null && current == "" || skin?.Now != null ? null : current);
 
         var tools = new WrapPanel { Margin = new Thickness(-8, 6, 0, 0) };
         var pipette = new IconButton { Icon = "pipette", Label = "Pick from the page", ToolTip = "Take a colour from the page, a PDF or a picture", Height = Look.Size(40, 34, 28), Focusable = false };
@@ -466,7 +446,7 @@ public partial class MainWindow : Window
             Options.IsOpen = false;
             Canvas.StartPicking(c =>
             {
-                choose(c); Remember(last, c, SameColor);
+                choose(c); Remember(last, c, SameColor); if (skin != null) skin.Now = null;
                 SaveList(); Say("Colour taken. You can find it again under Last used.");
             });
         };
@@ -474,10 +454,10 @@ public partial class MainWindow : Window
         if (automatic != null)
         {
             var auto = new IconButton { Label = automaticName, ToolTip = "A colour that suits the page", Height = Look.Size(40, 34, 28), Focusable = false };
-            auto.Click += (_, _) => { Mark(null); automatic(); };
+            auto.Click += (_, _) => { Mark(null); automatic(); if (skin != null) { skin.Now = null; skin.Show?.Invoke(); } };
             tools.Children.Add(auto);
         }
-        body.Children.Add(tools);
+        body.Children.Add(tools); if (skin != null) body.Children.Add(TexturePart(skin, () => Mark(null)));
         return body;
     }
 
@@ -513,24 +493,24 @@ public partial class MainWindow : Window
 
     private void PenOptions(PenPreset p, UIElement near)
     {
-        var sample = new Border { Height = 54, Background = NoteCanvas.Frozen(Canvas.Page?.Paper.Color ?? "#FFFFFF"), CornerRadius = new CornerRadius(7), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 12), ClipToBounds = true };
+        var sample = new Border { Height = 54, Background = Textures.Brush(Canvas.Page?.Paper.Color ?? "#FFFFFF", Canvas.Page?.Paper.Texture), CornerRadius = new CornerRadius(7), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 12), ClipToBounds = true };
         var image = new Image { Stretch = Stretch.None }; sample.Child = image;
         void Draw()
         {
             // A wave that gets heavier, to show thickness and pressure together.
             var pts = new List<float>();
             for (int k = 0; k <= 60; k++) pts.AddRange([k * 3.2f, (float)(20 + Math.Sin(k / 7.0) * 9), 0.08f + 0.9f * k / 60]);
-            var s = new StrokeItem { Points = [.. pts], Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure };
+            var s = new StrokeItem { Points = [.. pts], Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure, Texture = p.Texture };
             var g = new DrawingGroup { Opacity = p.Highlighter ? NoteCanvas.HighlighterOpacity : 1 };
-            using (var dc = g.Open()) s.Ink.Draw(dc);
+            using (var dc = g.Open()) s.Draw(dc);
             image.Source = new DrawingImage(g);
-            foreach (var b in PenButtons) if (b.Tag == p) { b.InkBrush = NoteCanvas.Frozen(p.Color); System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); }
+            foreach (var b in PenButtons) if (b.Tag == p) { b.InkBrush = InkOf(p); System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); }
         }
         Draw();
         var parts = new List<UIElement> { sample, Head("Thickness", true), p.Highlighter
                 ? Number(Presets.BroadMm, Units.Mm, "mm", "Thickness", p.Width, [2, 3, 4, 5, 6, 8, 10], v => { p.Width = v; Draw(); }, "highlighter")
                 : Number(Presets.PenMm, Units.Mm, "mm", "Thickness", p.Width, [0.2, 0.3, 0.5, 0.7, 1, 1.4, 2], v => { p.Width = v; Draw(); }, "pen"),
-            Head("Colour"), Palette(p.Highlighter ? [Presets.Bright, Presets.Main] : [Presets.Main], p.Color, c => { p.Color = c; Draw(); }, Settings.LastColors) };
+            Head("Colour"), Palette(p.Highlighter ? [Presets.Bright, Presets.Main] : [Presets.Main], p.Color, c => { p.Color = c; p.Texture = null; Draw(); }, Settings.LastColors, skin: new Skin(p.Texture, p.Highlighter ? 120 : 76, (c, t) => { p.Color = c; p.Texture = t; Draw(); })) };
         if (!p.Highlighter)
         {
             var check = new CheckBox { Content = "Thicker when pressed harder", IsChecked = p.Pressure, Margin = new Thickness(0, 14, 0, 0) };
@@ -574,29 +554,6 @@ public partial class MainWindow : Window
             Head("Colour"), Palette([Presets.Main], now ? Canvas.TextLook.Color : Settings.TextColor, c => { if (now) Canvas.Recolor(c); else Settings.TextColor = c; }, Settings.LastColors));
     }
 
-    private bool _paperLines;
-    private void PaperOptions(UIElement near)
-    {
-        if (Canvas.Page is not { } page) return;
-        var colors = new ContentControl { Focusable = false, Margin = new Thickness(0, 8, 0, 0) };
-        void ShowColors() => colors.Content = _paperLines
-            ? Palette([Presets.Main], page.Paper.Line ?? "", c => Canvas.SetPaper(page.Paper with { Line = c }), Settings.LastPageColors, () => Canvas.SetPaper(page.Paper with { Line = null }))
-            : Palette([Presets.Papers], page.Paper.Color, c => Canvas.SetPaper(page.Paper with { Color = c }), Settings.LastPageColors);
-        ShowColors();
-        var parts = new List<UIElement> { Head("This page", true), Choices(Papers, page.Paper.Kind, k => { Canvas.SetPaper(page.Paper with { Kind = k }); PaperOptions(near); }) };
-        if (page.Paper.Kind != PaperKind.Blank)
-        {
-            parts.Add(Head(page.Paper.Kind switch { PaperKind.Lined => "Distance between lines", PaperKind.Grid => "Size of the squares", _ => "Distance between dots" }));
-            parts.Add(Number(Presets.PaperMm, Units.Mm, "mm", "Distance", page.Paper.Spacing, [4, 5, 6, 7, 8, 10, 12], v => Canvas.SetPaper(page.Paper with { Spacing = v }), "paper"));
-        }
-        parts.Add(Head("Colour of"));
-        parts.Add(Choices([("The page", false), (page.Paper.Kind switch { PaperKind.Grid => "The squares", PaperKind.Dots => "The dots", _ => "The lines" }, true)], _paperLines, v => { _paperLines = v; ShowColors(); }));
-        parts.Add(colors);
-        parts.Add(TextButtonOf("Use all this for new pages", () => { Settings.NewPagePaper = page.Paper; SaveList(); Options.IsOpen = false; Say("New pages will look like this one."); }));
-        ShowOptions(near, [.. parts]);
-    }
-    private static readonly (string, PaperKind)[] Papers = [("Blank", PaperKind.Blank), ("Lined", PaperKind.Lined), ("Grid", PaperKind.Grid), ("Dots", PaperKind.Dots)];
-
     private static IconButton TextButtonOf(string label, Action run) { var b = new IconButton { Label = label, HorizontalAlignment = HorizontalAlignment.Left, Height = Look.Size(40, 34, 28) }; b.Click += (_, _) => run(); return b; }
     private static UIElement Spaced(FrameworkElement e) { e.Margin = new Thickness(0, 12, 0, 0); return e; }
 
@@ -608,12 +565,16 @@ public partial class MainWindow : Window
         double strength = holds ? Math.Clamp(Settings.HoldStrength, steps[0], steps[^1]) : 0;
         var hold = holds ? new StackPanel { Children = {
             Head("How strongly"), Number(steps, 1, "°", "How strongly lines are held", strength, [.. new double[] { 1, 2, 3, 5, 8, 10, 15, 20 }.Where(s => s <= most)], v => { Settings.HoldStrength = v; }, "hold") } } : new StackPanel();
+        var moves = Settings.HoldMoves == HoldMoves.Off ? new StackPanel() : new StackPanel { Children = {
+            Head("How strongly"), Number([.. Enumerable.Range(1, 60).Select(i => (double)i)], 1, "px", "How strongly moves are held", Math.Clamp(Settings.HoldMoveStrength, 1, 60), [4, 8, 12, 16, 24, 32, 48], v => { Settings.HoldMoveStrength = v; }, "holdmove") } };
         ShowOptions(near,
             Head("Pressure needed for thick lines", true), Choices([("Light", 0.65), ("Normal", 1.0), ("Firm", 1.6)], Settings.PressureCurve, v => Settings.PressureCurve = v),
             Head("Button on the side of the pen"), Choices([("Lasso", PenButton.Lasso), ("Eraser", PenButton.Eraser), ("Move page", PenButton.Pan)], Settings.PenButton, v => Settings.PenButton = v),
             Head("While a pen or the eraser is chosen, the mouse"), Choices([("Points and selects", false), ("Draws too", true)], Settings.MouseDraws, v => { Settings.MouseDraws = v; }),
             Head("Hold straight lines at every"), Choices([("90°", 90.0), ("45°", 45.0), ("30°", 30.0), ("15°", 15.0), ("Off", 0.0)], Settings.HoldAngles, v => { Settings.HoldAngles = v; SaveList(); PenSettings(near); }), hold,
             Note(holds ? "When you keep the pen still to make a line straight." : "Lines made straight by keeping the pen still go exactly where the pen is."),
+            Head("Help to move things straight"), Choices([("Pictures and PDFs", HoldMoves.Pictures), ("Everything", HoldMoves.All), ("Off", HoldMoves.Off)], Settings.HoldMoves, v => { Settings.HoldMoves = v; SaveList(); PenSettings(near); }),
+            moves, Note("Things you drag almost exactly up, down or sideways stay on a straight line. Hold Shift to always keep them on it."),
             Head("Ink while you write"), Choices([("Right away", true), ("Normal", false)], Settings.FastInk, v => { Settings.FastInk = v; SaveList(); }),
             Note("Choose Normal if anything flickers while you write."),
             Note(pen));
@@ -674,7 +635,7 @@ public partial class MainWindow : Window
                         var b = new Button { Width = 24, Height = 24, Margin = new Thickness(4, 0, 4, 0), Focusable = false, ToolTip = Presets.Name(c), Template = (ControlTemplate)FindResource("SwatchTemplate"), Background = NoteCanvas.Frozen(c), BorderThickness = new Thickness(0) };
                         b.Click += (_, _) => { Canvas.Recolor(c); Remember(Settings.LastColors, c, SameColor); }; SelectionTools.Children.Add(b);
                     }
-                    Add("palette", "", "More colours, and the pipette", () => ShowOptions(SelectionBar, Head("Colour", true), Palette([Presets.Main], Canvas.SelectedColor, Canvas.Recolor, Settings.LastColors)));
+                    Add("palette", "", "More colours, and the pipette", () => ShowOptions(SelectionBar, Head("Colour", true), Palette([Presets.Main], Canvas.SelectedColor, Canvas.Recolor, Settings.LastColors, skin: Canvas.Selected.Any(i => i is StrokeItem or ShapeItem) ? new Skin(Canvas.SelectedTexture, 76, Canvas.Recolor) : null)));
                 }
                 if (!typing)
                 {

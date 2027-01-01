@@ -38,7 +38,7 @@ public static class Rims
     /// Fills a shape and draws the rim outside it. <paramref name="back"/> is what is behind it. A pointer also passes over
     /// PDFs and pictures of any colour, so without a rim it keeps a hair of the opposite brightness, which plain paper hides.
     /// </summary>
-    public static void Paint(DrawingContext dc, Geometry shape, Color fill, Rim rim, Color back, bool pointer = false)
+    public static void Paint(DrawingContext dc, Geometry shape, Color fill, Rim rim, Color back, bool pointer = false, Brush? texture = null)
     {
         bool light = Paper.Brightness(back) > 0.5;
         Color dark = Item.ParseColor("#1B1D18"), line = Item.ParseColor(light ? "#5B6054" : "#C4C8C2"), strong = light ? dark : Colors.White;
@@ -52,7 +52,7 @@ public static class Rims
             case Rim.Shade: Edge(Paper.Brightness(fill) < 0.22 ? Paper.Mix(fill, Colors.White, 0.5) : Paper.Mix(fill, Colors.Black, 0.42), 1.8); break;
             case Rim.Double: Edge(dark, 2.7); Edge(Colors.White, 1.5); break;
         }
-        dc.DrawGeometry(new SolidColorBrush(fill), null, shape);
+        dc.DrawGeometry(texture ?? new SolidColorBrush(fill), null, shape);
     }
 }
 
@@ -86,22 +86,22 @@ public sealed class PenPicture : FrameworkElement
 
     protected override void OnRender(DrawingContext dc)
     {
-        Color ink = (Ink as SolidColorBrush)?.Color ?? Colors.Black, back = (Back as SolidColorBrush)?.Color ?? Colors.White;
-        bool h = Highlighter;
+        Color ink = Textures.ColorOf(Ink, Colors.Black), back = (Back as SolidColorBrush)?.Color ?? Colors.White;
+        bool h = Highlighter; var fill = Ink ?? Brushes.Black;
         // Dots stay in the middle. Standing pens grow out of the lower edge.
         dc.PushTransform(new TranslateTransform((ActualWidth - 18 * Scale) / 2, Kind == PenStyle.Dot ? ActualHeight / 2 : Top));
         dc.PushTransform(new ScaleTransform(Scale, Scale));
         switch (Kind)
         {
-            case PenStyle.Full: Rims.Paint(dc, h ? MarkerBody : PenBody, ink, Rim, back); break;
-            case PenStyle.Dot: Rims.Paint(dc, h ? MarkerDot : PenDot, ink, Rim, back); break;
+            case PenStyle.Full: Rims.Paint(dc, h ? MarkerBody : PenBody, ink, Rim, back, false, fill); break;
+            case PenStyle.Dot: Rims.Paint(dc, h ? MarkerDot : PenDot, ink, Rim, back, false, fill); break;
             case PenStyle.Outline:
                 Rims.Paint(dc, h ? MarkerBody : PenBody, back, Rim, back);
-                dc.DrawGeometry(new SolidColorBrush(ink), null, h ? MarkerNib : PenNib);
+                dc.DrawGeometry(fill, null, h ? MarkerNib : PenNib);
                 break;
             default:
-                Rims.Paint(dc, h ? OldMarkerNib : OldNib, ink, Rim, back); Rims.Paint(dc, h ? OldMarkerBody : OldBody, Colors.White, Rim, back);
-                dc.DrawGeometry(new SolidColorBrush(ink), null, OldBand);
+                Rims.Paint(dc, h ? OldMarkerNib : OldNib, ink, Rim, back, false, fill); Rims.Paint(dc, h ? OldMarkerBody : OldBody, Colors.White, Rim, back);
+                dc.DrawGeometry(fill, null, OldBand);
                 break;
         }
         dc.Pop(); dc.Pop();

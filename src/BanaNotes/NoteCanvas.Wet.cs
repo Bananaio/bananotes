@@ -85,7 +85,7 @@ public sealed partial class NoteCanvas
             var device = target.TransformToDevice; _wetDpi = device.M11;
             Rect In(FrameworkElement e) { var r = e.TransformToAncestor(root).TransformBounds(new Rect(e.RenderSize)); r.Transform(device); return r; }
             var m = ((Transform)TransformToAncestor(root)).Value; m.Append(device); _toWindow = m;
-            w.Prepare(pen == null ? Colors.Black : Item.ParseColor(pen.Color), pen?.Highlighter == true, In(this), OnTop?.Invoke().Where(e => e.IsVisible && e.ActualWidth > 0).Select(In).ToList() ?? []);
+            w.Prepare(pen == null ? Colors.Black : Item.ParseColor(pen.Color), pen?.Highlighter == true, pen?.Texture, PageToWindow, In(this), OnTop?.Invoke().Where(e => e.IsVisible && e.ActualWidth > 0).Select(In).ToList() ?? []);
         });
     }
 
@@ -111,6 +111,9 @@ public sealed partial class NoteCanvas
         Wet(w => w.Keep()); // A stroke that was just finished may still be on its way to the page.
         _wetInk = OpenWet(Preset); _wetLeft = 0;
     }
+
+    /// <summary>From page units to pixels of the window.</summary>
+    private Matrix PageToWindow { get { var m = _camera.Matrix; m.Append(_toWindow); return m; } }
 
     private WetPoint ToWet(double x, double y, float pressure)
     {
@@ -171,7 +174,7 @@ public sealed partial class NoteCanvas
     private void WetMoved()
     {
         if (_wet == null) return;
-        if (_wetInk) { Wet(w => w.Clear(false)); _baked = 0; DrawWet(); FlushWet(); }
+        if (_wetInk) { Wet(w => { w.Place(PageToWindow); w.Clear(false); }); _baked = 0; DrawWet(); FlushWet(); }
         else if (_wetLeft > 0) DropWet();
     }
 

@@ -212,7 +212,7 @@ public partial class MainWindow
     private async void SaveForOneNote(Scope scope)
     {
         var book = _library.Data.Notebooks.FirstOrDefault(n => n.Sections.Contains(_section!)); bool whole = scope == Scope.Notebook;
-        var name = OneNoteWriter.FileName(scope switch { Scope.Page => Canvas.Page?.Title ?? "", Scope.Section => _section?.Name ?? "", _ => book?.Name ?? "" }, "Notes");
+        var name = OneNoteWriter.FileName(scope switch { Scope.Page => Canvas.Page?.Title ?? "", Scope.Pages => _chosen.FirstOrDefault()?.Title ?? "", Scope.Section => _section?.Name ?? "", _ => book?.Name ?? "" }, "Notes");
         var d = new SaveFileDialog { Filter = whole ? "OneNote notebook|*.onepkg" : "OneNote section|*.one", FileName = name + (whole ? ".onepkg" : ".one") };
         if (d.ShowDialog(this) != true) return;
         await SaveOneNoteFile(scope, d.FileName);
@@ -228,7 +228,7 @@ public partial class MainWindow
             var parts = new List<(string, IReadOnlyList<PageFile>)>();
             foreach (var s in what == Scope.Notebook ? book.Sections : [_section!])
             {
-                var pages = await Gather(what == Scope.Page ? [_current!] : s.Pages, true);
+                var pages = await Gather(what == Scope.Page ? [_current!] : what == Scope.Pages ? _chosen : s.Pages, true);
                 if (pages.Count > 0) parts.Add((s.Name, pages));
             }
             int all = parts.Sum(p => p.Item2.Count);

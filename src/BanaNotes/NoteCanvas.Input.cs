@@ -229,7 +229,7 @@ public sealed partial class NoteCanvas
                 foreach (var s in samples) if ((s.At - _lassoPoints[^1]).Length > 2) _lassoPoints.Add(s.At);
                 break;
             case Gesture.Move:
-                if (_moved || (at - _startView).Length > 4) { _moved = true; _moveBy = LimitMove(delta); PreviewTransform(new TranslateTransform(_moveBy.X, _moveBy.Y)); }
+                if (_moved || (at - _startView).Length > 4) { _moved = true; _moveBy = LimitMove(StraightMove(delta)); PreviewTransform(new TranslateTransform(_moveBy.X, _moveBy.Y)); }
                 break;
             case Gesture.Resize: PreviewResize(ToPage(at)); break;
             case Gesture.TextWidth: PreviewTextWidth(ToPage(at)); break;
@@ -301,6 +301,7 @@ public sealed partial class NoteCanvas
     private Point _filtered;
     private bool _liveDirty, _straight;
     private DrawingAttributes _nib = new();
+    private Brush? _nibTexture;
     private readonly DispatcherTimer _holdTimer;
     private Point _holdAt;
     private PenSample _lastInk;
@@ -310,7 +311,7 @@ public sealed partial class NoteCanvas
         _gesture = Gesture.Ink;
         _raw.Clear(); _curve = []; _rawDone = _baked = 0; _straight = false;
         var p = Preset;
-        _nib = InkMath.Attributes(p.Color, p.Width, p.Highlighter, p.Pressure);
+        _nib = InkMath.Attributes(p.Color, p.Width, p.Highlighter, p.Pressure); _nibTexture = p.Texture == null ? null : Textures.Brush(p.Color, p.Texture);
         _live.Opacity = p.Highlighter ? HighlighterOpacity : 1;
         _filtered = s.At; _lastInk = s;
         AddRaw(s.At, s.Pressure);
@@ -415,11 +416,11 @@ public sealed partial class NoteCanvas
         if (_curve.Count - _baked > 250)
         {
             var done = new Layer();
-            using (var dc = done.RenderOpen()) Part(_baked, false).Draw(dc);
+            using (var dc = done.RenderOpen()) StrokeItem.Paint(dc, Part(_baked, false), _nibTexture);
             _live.Children.Add(done);
             _baked = _curve.Count - 1;
         }
-        using (var dc = _live.RenderOpen()) Part(_baked, true).Draw(dc);
+        using (var dc = _live.RenderOpen()) StrokeItem.Paint(dc, Part(_baked, true), _nibTexture);
 
         Stroke Part(int from, bool tip)
         {
@@ -446,7 +447,7 @@ public sealed partial class NoteCanvas
         }
         else if (!_straight && (end.At - _filtered).Length > 0.5) AddRaw(end.At, _penActive ? end.Pressure : _raw[^1]);
         var item = new StrokeItem
-        { Points = [.. _raw], Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure, Z = _page!.NextZ() };
+        { Points = [.. _raw], Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure, Texture = p.Texture, Z = _page!.NextZ() };
         EndWet(); _page.Change([], [item]);
         ClearLive();
     }
@@ -471,7 +472,7 @@ public sealed partial class NoteCanvas
         }
         var pen = Preset.Highlighter ? _library.Settings.Pens.Find(p => !p.Highlighter) ?? new PenPreset() : Preset;
         static double R(double v) => Math.Round(v, 2);
-        return new ShapeItem { Kind = kind, X1 = R(a.X), Y1 = R(a.Y), X2 = R(b.X), Y2 = R(b.Y), Color = pen.Color, Width = pen.Width };
+        return new ShapeItem { Kind = kind, X1 = R(a.X), Y1 = R(a.Y), X2 = R(b.X), Y2 = R(b.Y), Color = pen.Color, Width = pen.Width, Texture = pen.Texture };
     }
 
     private void DrawShapePreview()

@@ -11,12 +11,16 @@ namespace BanaNotes;
 /// <summary>The File page: new things, export, print, backup and the bin.</summary>
 public partial class MainWindow
 {
-    internal enum Scope { Page, Section, Notebook }
+    internal enum Scope { Page, Pages, Section, Notebook }
+    /// <summary>What was chosen in the list when the File page was opened.</summary>
+    private List<PageRef> _chosen = [];
 
     private void File_Click(object sender, RoutedEventArgs e) => OpenFile("New");
 
-    internal void OpenFile(string entry)
+    /// <param name="chosen">Starts with the chosen pages instead of the open one.</param>
+    internal void OpenFile(string entry, bool chosen = false)
     {
+        _chosen = WithHidden(ChosenPages);
         Options.IsOpen = false; Canvas.CancelGesture(); Canvas.StopPicking(null); Canvas.EndCrop(false); Canvas.CommitText(); SaveNow();
         FileMenu.Children.Clear();
         void Entry(string icon, string label, string tip, Action run)
@@ -34,7 +38,7 @@ public partial class MainWindow
         Entry("agent", "AI agents", "Let AI programs work with your notes", () => OpenFile("AI agents"));
         Entry("trash", $"Bin ({_library.Data.Bin.Count})", "Deleted pages, sections and notebooks", () => { OpenBin(); OpenFile(entry); });
         DropSheets();
-        FileBody.Content = _busy != null && entry is "Import" or "Export" && _busyPanel != null ? _busyPanel : entry switch { "Export" => SheetPanel(false), "Print" => SheetPanel(true), "Backup" => BackupPanel(), "AI agents" => AgentPanel(), "Import" => ImportPanel(), _ => NewPanel() };
+        FileBody.Content = _busy != null && entry is "Import" or "Export" && _busyPanel != null ? _busyPanel : entry switch { "Export" => SheetPanel(false, chosen), "Print" => SheetPanel(true, chosen), "Backup" => BackupPanel(), "AI agents" => AgentPanel(), "Import" => ImportPanel(), _ => NewPanel() };
         FilePage.Visibility = Visibility.Visible;
         ((UIElement)FileMenu.Children[0]).Focus();
     }
@@ -137,6 +141,7 @@ public partial class MainWindow
     private List<PageRef> PagesIn(Scope s) => s switch
     {
         Scope.Page => _current == null ? [] : [_current],
+        Scope.Pages => _chosen,
         Scope.Section => _section?.Pages.ToList() ?? [],
         _ => _library.Data.Notebooks.FirstOrDefault(n => n.Sections.Contains(_section!))?.Sections.SelectMany(x => x.Pages).ToList() ?? []
     };
@@ -161,12 +166,12 @@ public partial class MainWindow
         return used.Count > 0 ? used : list.Take(1).ToList();
     }
 
-    private UIElement SheetPanel(bool print)
+    private UIElement SheetPanel(bool print, bool chosen)
     {
         var left = new StackPanel { Width = Look.Size(330, 300, 270), Children = { Title2(print ? "Print" : "Export") } };
         if (_current == null) { left.Children.Add(Note("Open a page first.")); return left; }
 
-        var scope = Scope.Page; string kind = "a4"; bool paper = true; int shown = 0, count = 0;
+        var scope = chosen && _chosen.Count > 0 ? Scope.Pages : Scope.Page; string kind = "a4"; bool paper = true; int shown = 0, count = 0;
         var image = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, MaxHeight = Math.Max(260, ActualHeight - 210), MaxWidth = Math.Clamp(ActualWidth - 700, 240, 620) };
         var frame = new Border { Child = image, Background = Brushes.White, BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left };
         frame.SetResourceReference(Border.BorderBrushProperty, "Line");
@@ -221,7 +226,7 @@ public partial class MainWindow
         }
         var book = _library.Data.Notebooks.FirstOrDefault(n => n.Sections.Contains(_section!));
         left.Children.Add(Head("What", true));
-        left.Children.Add(Choices([("This page", Scope.Page), ($"All of {Short(_section!.Name)}", Scope.Section), ($"Notebook {Short(book?.Name ?? "")}", Scope.Notebook)], scope, v => { scope = v; ShowHow(); Make(); }));
+        left.Children.Add(Choices([("This page", Scope.Page), .. _chosen.Count > 1 || scope == Scope.Pages ? new[] { (_chosen.Count == 1 ? "The chosen page" : $"{_chosen.Count} chosen pages", Scope.Pages) } : [], ($"All of {Short(_section!.Name)}", Scope.Section), ($"Notebook {Short(book?.Name ?? "")}", Scope.Notebook)], scope, v => { scope = v; ShowHow(); Make(); }));
         ShowHow(); left.Children.Add(how);
         var check = new CheckBox { Content = "Page colour and lines", IsChecked = true, Margin = new Thickness(0, 14, 0, 0) };
         check.SetResourceReference(ForegroundProperty, "Ink"); check.Click += (_, _) => { paper = check.IsChecked == true; Make(); };
@@ -237,7 +242,7 @@ public partial class MainWindow
 
     private void SaveSheets(string sheets, int count, Scope scope, bool picture)
     {
-        var title = scope switch { Scope.Page => Canvas.Page?.Title ?? "", Scope.Section => _section?.Name ?? "", _ => _library.Data.Notebooks.FirstOrDefault(n => n.Sections.Contains(_section!))?.Name ?? "" };
+        var title = scope switch { Scope.Page => Canvas.Page?.Title ?? "", Scope.Pages => _chosen.FirstOrDefault()?.Title ?? "", Scope.Section => _section?.Name ?? "", _ => _library.Data.Notebooks.FirstOrDefault(n => n.Sections.Contains(_section!))?.Name ?? "" };
         var name = string.Concat((title == "" ? "Untitled page" : title).Split(Path.GetInvalidFileNameChars())).Trim();
         var d = new SaveFileDialog { Filter = picture ? "PNG pictures|*.png" : "PDF files|*.pdf", FileName = (name == "" ? "Notes" : name) + (picture ? ".png" : ".pdf") };
         if (d.ShowDialog(this) != true) return;

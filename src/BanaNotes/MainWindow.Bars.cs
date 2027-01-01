@@ -72,7 +72,7 @@ public partial class MainWindow
     /// <summary>The pens on Draw and the plus behind them.</summary>
     internal List<FrameworkElement> PensOnDraw => DrawTools.Children.OfType<FrameworkElement>().Where(b => b is PenButtonControl || b == _addPen).ToList();
 
-    private static string Named(PenPreset p) => $"{(p.Highlighter ? "Highlighter" : "Pen")}, {Presets.Name(p.Color).ToLowerInvariant()}, {p.Width / Units.Mm:0.##} mm";
+    private static string Named(PenPreset p) => $"{(p.Highlighter ? "Highlighter" : "Pen")}, {(p.Texture != null ? "texture" : Presets.Name(p.Color).ToLowerInvariant())}, {p.Width / Units.Mm:0.##} mm";
 
     private PenButtonControl MakePen(PenPreset p)
     {
@@ -81,7 +81,7 @@ public partial class MainWindow
         return b;
     }
 
-    private static void Dress(PenButtonControl b, PenPreset p) { b.InkBrush = NoteCanvas.Frozen(p.Color); b.Highlighter = p.Highlighter; System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); }
+    private static void Dress(PenButtonControl b, PenPreset p) { b.InkBrush = InkOf(p); b.Highlighter = p.Highlighter; System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); }
 
     // ---- building the bars ---------------------------------------------------------------------
 
@@ -207,7 +207,7 @@ public partial class MainWindow
         foreach (var x in inside) i.Items.Add(x);
         return i;
     }
-    private static object Swatch(PenPreset p) => new Rectangle { Width = 14, Height = p.Highlighter ? 14 : 6, RadiusX = 3, RadiusY = 3, Fill = NoteCanvas.Frozen(p.Color), Stroke = Brushes.Gray, StrokeThickness = 0.6 };
+    private static object Swatch(PenPreset p) => new Rectangle { Width = 14, Height = p.Highlighter ? 14 : 6, RadiusX = 3, RadiusY = 3, Fill = InkOf(p), Stroke = Brushes.Gray, StrokeThickness = 0.6 };
     private static object Sign(string icon)
     {
         var path = new Path { Data = Icons.Get(icon), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round };
@@ -307,7 +307,7 @@ public partial class MainWindow
         AddPen(new PenPreset { Color = color, Width = like?.Width ?? (highlighter ? 18 : 2.2), Highlighter = highlighter, Pressure = !highlighter && (like?.Pressure ?? true) }, bar, after);
     }
 
-    private void Duplicate(PenPreset p, Bar? bar, int after = -1) => AddPen(new PenPreset { Color = p.Color, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure }, bar, after, p);
+    private void Duplicate(PenPreset p, Bar? bar, int after = -1) => AddPen(new PenPreset { Color = p.Color, Texture = p.Texture, Width = p.Width, Highlighter = p.Highlighter, Pressure = p.Pressure }, bar, after, p);
 
     /// <summary>Adds a pen to Draw, or only to an own bar, chooses it and shows its options.</summary>
     private void AddPen(PenPreset p, Bar? bar, int after = -1, PenPreset? next = null)

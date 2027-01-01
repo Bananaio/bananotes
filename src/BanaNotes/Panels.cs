@@ -100,6 +100,9 @@ public static class Presets
     public static readonly double[] TextPt = [6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 60, 72, 96];
     public static readonly double[] PaperMm = [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 11, 12, 14, 15, 16, 18, 20, 25, 30, 40, 50];
 
+    /// <summary>Widths of the pattern of a texture.</summary>
+    public static readonly double[] TextureMm = [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 100, 120, 150, 200, 250, 300, 400];
+
     public const int Columns = 10;
     private static readonly string[] Hues = ["Grey", "Brown", "Red", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink"];
     private static readonly string[] Shades = ["very dark", "dark", "medium", "light", "lighter", "very light"];

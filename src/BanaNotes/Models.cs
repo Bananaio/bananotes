@@ -52,6 +52,7 @@ public abstract record Item
             _ => this
         };
         if (i is TextItem { Size: > 30000 } big) i = big with { Size = 30000 };
+        if (i is StrokeItem { Texture: { } st } ts) i = ts with { Texture = st.Mended() }; else if (i is ShapeItem { Texture: { } ht } hs) i = hs with { Texture = ht.Mended() };
         double[] at = i switch { ShapeItem s => [s.X1, s.Y1, s.X2, s.Y2, s.Width], MediaItem m => [m.X, m.Y, m.W, m.H, m.CropX, m.CropY, m.CropW, m.CropH], TextItem t => [t.X, t.Y, t.W, t.Size], _ => [] };
         return i == null || at.Any(v => !double.IsFinite(v)) || !double.IsFinite(i.Z) ? null : i;
     }
@@ -65,6 +66,8 @@ public sealed record StrokeItem : Item
     public double Width { get; init; } = 2;
     public bool Highlighter { get; init; }
     public bool Pressure { get; init; } = true;
+    /// <summary>A picture in place of the colour.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; init; }
 
     private Stroke? _stroke;
     private Rect? _bounds;
@@ -74,7 +77,7 @@ public sealed record StrokeItem : Item
     // Copies leave the cached shape behind, since the copy usually has different points.
     private StrokeItem(StrokeItem o) : base(o)
     {
-        Points = o.Points; Color = o.Color; Width = o.Width; Highlighter = o.Highlighter; Pressure = o.Pressure;
+        Points = o.Points; Color = o.Color; Width = o.Width; Highlighter = o.Highlighter; Pressure = o.Pressure; Texture = o.Texture;
     }
 
     [JsonIgnore]
@@ -82,10 +85,14 @@ public sealed record StrokeItem : Item
 
     [JsonIgnore] public override Rect Bounds => _bounds ??= Ink.GetBounds();
 
-    public override Item Move(Vector by) => Map((x, y) => (x + by.X, y + by.Y), 1);
-    public override Item Scale(Point a, double f) => Map((x, y) => (S(x, a.X, f), S(y, a.Y, f)), f);
+    /// <summary>Draws it. The see-through look of a highlighter is up to whoever calls this.</summary>
+    public void Draw(DrawingContext dc) => Paint(dc, Ink, Texture == null ? null : Textures.Brush(Color, Texture));
+    internal static void Paint(DrawingContext dc, Stroke ink, Brush? texture) { if (texture is null or SolidColorBrush) ink.Draw(dc); else dc.DrawGeometry(texture, null, ink.GetGeometry()); }
 
-    private StrokeItem Map(Func<double, double, (double, double)> f, double widthFactor)
+    public override Item Move(Vector by) => Map((x, y) => (x + by.X, y + by.Y), 1, Texture?.Move(by));
+    public override Item Scale(Point a, double f) => Map((x, y) => (S(x, a.X, f), S(y, a.Y, f)), f, Texture?.Scale(a, f));
+
+    private StrokeItem Map(Func<double, double, (double, double)> f, double widthFactor, Texture? texture)
     {
         var p = (float[])Points.Clone();
         for (int i = 0; i < p.Length; i += 3)
@@ -93,7 +100,7 @@ public sealed record StrokeItem : Item
             var (x, y) = f(p[i], p[i + 1]);
             p[i] = (float)Math.Round(x, 2); p[i + 1] = (float)Math.Round(y, 2);
         }
-        return this with { Points = p, Width = Width * widthFactor };
+        return this with { Points = p, Width = Width * widthFactor, Texture = texture };
     }
 
     /// <summary>Makes a stroke with this one's look from points left over after partial erasing.</summary>
@@ -121,12 +128,13 @@ public sealed record ShapeItem : Item
     public double Y2 { get; init; }
     public string Color { get; init; } = "#1B1B1B";
     public double Width { get; init; } = 2;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; init; }
 
     private Geometry? _outline;
     private Rect? _bounds;
     public ShapeItem() { }
     // Copies leave the cached shape behind, since the copy usually has a different place.
-    private ShapeItem(ShapeItem o) : base(o) { Kind = o.Kind; X1 = o.X1; Y1 = o.Y1; X2 = o.X2; Y2 = o.Y2; Color = o.Color; Width = o.Width; }
+    private ShapeItem(ShapeItem o) : base(o) { Kind = o.Kind; X1 = o.X1; Y1 = o.Y1; X2 = o.X2; Y2 = o.Y2; Color = o.Color; Width = o.Width; Texture = o.Texture; }
 
     [JsonIgnore]
     public Geometry Outline
@@ -169,7 +177,7 @@ public sealed record ShapeItem : Item
     {
         get
         {
-            var p = new Pen(new SolidColorBrush(ParseColor(Color)), Width)
+            var p = new Pen(Textures.Brush(Color, Texture), Width)
             { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
             p.Freeze();
             return p;
@@ -177,9 +185,9 @@ public sealed record ShapeItem : Item
     }
 
     [JsonIgnore] public override Rect Bounds => _bounds ??= Outline.GetRenderBounds(Pen);
-    public override Item Move(Vector v) => this with { X1 = X1 + v.X, Y1 = Y1 + v.Y, X2 = X2 + v.X, Y2 = Y2 + v.Y };
+    public override Item Move(Vector v) => this with { X1 = X1 + v.X, Y1 = Y1 + v.Y, X2 = X2 + v.X, Y2 = Y2 + v.Y, Texture = Texture?.Move(v) };
     public override Item Scale(Point a, double f) => this with
-    { X1 = S(X1, a.X, f), Y1 = S(Y1, a.Y, f), X2 = S(X2, a.X, f), Y2 = S(Y2, a.Y, f), Width = Width * f };
+    { X1 = S(X1, a.X, f), Y1 = S(Y1, a.Y, f), X2 = S(X2, a.X, f), Y2 = S(Y2, a.Y, f), Width = Width * f, Texture = Texture?.Scale(a, f) };
 }
 
 /// <summary>A picture, or one page of a PDF. Cropping only changes which part is shown, so it can always be undone.</summary>
@@ -353,16 +361,18 @@ public sealed record Paper(PaperKind Kind = PaperKind.Blank, double Spacing = 28
     public string Color { get; init; } = "#FFFFFF";
     /// <summary>Colour of the lines, squares or dots. Null picks one that is easy to see but stays in the background.</summary>
     public string? Line { get; init; }
+    /// <summary>A picture in place of the colour, which then is the average of the picture.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; init; }
 
     /// <summary>Lines without a distance between them could never be drawn.</summary>
-    public Paper Mended() => double.IsFinite(Spacing) && Spacing >= 1 && Color != null ? this : this with { Spacing = double.IsFinite(Spacing) && Spacing >= 1 ? Spacing : 28, Color = Color ?? "#FFFFFF" };
+    public Paper Mended() => Texture is { } t && t.Mended() is var good && good != t ? (this with { Texture = good }).Mended() : double.IsFinite(Spacing) && Spacing >= 1 && Color != null ? this : this with { Spacing = double.IsFinite(Spacing) && Spacing >= 1 ? Spacing : 28, Color = Color ?? "#FFFFFF" };
 
     [JsonIgnore] public bool IsDark => Brightness(Item.ParseColor(Color)) < 0.5;
     /// <summary>A text colour that can be read on this paper.</summary>
     [JsonIgnore] public string Ink => IsDark ? "#F4F4F0" : "#1B1B1B";
     [JsonIgnore] public Color LineColor => Line != null ? Item.ParseColor(Line)
-        : Color == "#FFFFFF" ? Item.ParseColor(Kind == PaperKind.Dots ? "#B4C3CF" : "#CFE0EC")
-        : Mix(Item.ParseColor(Color), IsDark ? Colors.White : Item.ParseColor("#4F7391"), Kind == PaperKind.Dots ? 0.42 : 0.24);
+        : Color == "#FFFFFF" && Texture == null ? Item.ParseColor(Kind == PaperKind.Dots ? "#B4C3CF" : "#CFE0EC")
+        : Mix(Item.ParseColor(Color), IsDark ? Colors.White : Item.ParseColor("#4F7391"), (Kind == PaperKind.Dots ? 0.42 : 0.24) + (Texture == null ? 0 : 0.2));
 
     public static double Brightness(Color c) => (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255;
     public static Color Mix(Color a, Color b, double t)

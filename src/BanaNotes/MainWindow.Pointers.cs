@@ -33,7 +33,7 @@ public partial class MainWindow
         void Set(Action change) => Relook(change, () => PenLookOptions(near));
         PenPicture One(PenPreset p, PenStyle style, Rim rim, bool on)
         {
-            var x = new PenPicture { Ink = NoteCanvas.Frozen(p.Color), Highlighter = p.Highlighter, Kind = style, Rim = rim, Width = 25, Height = 40, Top = 5 };
+            var x = new PenPicture { Ink = InkOf(p), Highlighter = p.Highlighter, Kind = style, Rim = rim, Width = 25, Height = 40, Top = 5 };
             x.SetResourceReference(PenPicture.BackProperty, on ? "Accent" : "Bar"); return x;
         }
         var pen = DrawPens.Find(p => !p.Highlighter) ?? new PenPreset(); var marker = DrawPens.Find(p => p.Highlighter) ?? new PenPreset { Color = "#FFD400", Highlighter = true };
@@ -43,7 +43,7 @@ public partial class MainWindow
         var row = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center };
         foreach (var p in DrawPens.Take(12))
         {
-            var b = new PenButtonControl { InkBrush = NoteCanvas.Frozen(p.Color), Highlighter = p.Highlighter, On = p == Settings.Pens.ElementAtOrDefault(Settings.Pen), IsHitTestVisible = false, Focusable = false };
+            var b = new PenButtonControl { InkBrush = InkOf(p), Highlighter = p.Highlighter, On = p == Settings.Pens.ElementAtOrDefault(Settings.Pen), IsHitTestVisible = false, Focusable = false };
             System.Windows.Automation.AutomationProperties.SetName(b, Named(p)); row.Children.Add(b);
         }
         var style = Settings.PenStyle; var rim = Settings.PenRim ?? PenPicture.Usual(style);
@@ -84,8 +84,8 @@ public partial class MainWindow
             if (drawing)
             {
                 var pts = new List<float>(); for (int k = 0; k <= 50; k++) pts.AddRange([(float)(24 + (wide * 0.62 - 24) * k / 50), (float)(tall / 2 + Math.Sin(k / 50.0 * Math.PI * 3) * 14), 0.5f]);
-                var s = new StrokeItem { Points = [.. pts], Color = pen.Color, Width = pen.Width, Highlighter = pen.Highlighter, Pressure = pen.Pressure };
-                dc.PushOpacity(pen.Highlighter ? NoteCanvas.HighlighterOpacity : 1); s.Ink.Draw(dc); dc.Pop();
+                var s = new StrokeItem { Points = [.. pts], Color = pen.Color, Width = pen.Width, Highlighter = pen.Highlighter, Pressure = pen.Pressure, Texture = pen.Texture };
+                dc.PushOpacity(pen.Highlighter ? NoteCanvas.HighlighterOpacity : 1); s.Draw(dc); dc.Pop();
             }
             else
             {

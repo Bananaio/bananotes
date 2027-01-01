@@ -29,6 +29,7 @@ The window has its own tests. Build first, then use `$t = ".\tests\BanaNotes.Tes
 | | |
 |---|---|
 | `& $t --looks SHOTS --library TEMP` | Everything that works without a pointer, about a minute. Writes screenshots. Uses the clipboard |
+| `& $t --colors SHOTS --library TEMP` | Colours, textures, several pages at once, straight moves. No pointer, can run beside `--looks` |
 | `& $t --ui SHOTS --library TEMP` | A simulated pressure pen. **Moves the real pointer**, so nobody may use the PC meanwhile |
 | `& $t --pages SHOTS --library TEMP` | The list of pages, with the real pointer |
 | `& $t --bars SHOTS --library TEMP` | Moving tools by holding them, scrolling in all directions, looks of selections. With the real pointer |
@@ -50,6 +51,7 @@ Use a new, empty TEMP folder each time. The last line says how many checks faile
 | `WetInk.cs`, `NoteCanvas.Wet.cs` | The stroke being written: Direct2D on a layer above the window, ahead of WPF by about two pictures. WPF draws it instead if that fails or `Settings.FastInk` is off |
 | `Fingers.cs` | Two fingers on a touchpad, through Direct Manipulation. Wheel messages are held to one direction by Windows, so they are only used where this isn't there |
 | `MainWindow.Bars.cs`, `.Arrange.cs` | Every bar is a list of names in the settings. Dragging changes that list |
+| `Textures.cs` | Pictures used as colours. Whatever has a `Texture` also has a plain `Color` that fits, so everything that only knows colours keeps working |
 | `PenInput.cs` | The pen, straight from Windows. WPF's own pen input is turned off in the project file |
 | `MainWindow*.cs` | The window. One file for each area, such as `.File`, `.Pages`, `.Backup`, `.Agents` |
 | `Agents.cs`, `src/BanaNotes.Agent` | What agents may do, the pipe to the open window, and the tool with MCP |

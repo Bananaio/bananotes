@@ -24,6 +24,8 @@ internal sealed unsafe class WetInk : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct Box { public float L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] private struct Rgba { public float R, G, B, A; }
     [StructLayout(LayoutKind.Sequential)] private struct Veil { public Box Bounds; public IntPtr Mask; public int Mode; public float M11, M12, M21, M22, X, Y, Opacity; public IntPtr Brush; public int Options; }
+    [StructLayout(LayoutKind.Sequential)] private struct Repeat { public int X, Y, Smooth; }
+    [StructLayout(LayoutKind.Sequential)] private struct Turn { public float M11, M12, M21, M22, X, Y; }
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
 
     [DllImport("d3d11.dll")] private static extern int D3D11CreateDevice(void* adapter, int kind, IntPtr software, uint flags, void* levels, uint count, uint sdk, out void* device, out int level, out void* context);
@@ -40,6 +42,7 @@ internal sealed unsafe class WetInk : IDisposable
     private readonly IntPtr _hwnd;
     private int _w, _h;
     private Color _color; private double _opacity = 1; private bool _marker;
+    private Texture? _texture; private Matrix _tile;
     private Drawing? _pointerOf; private double _pointerDpi; private Size _pointerSize; private Vector _pointerSpot;
     private Point? _pointerNow;
     private Rect _area = Rect.Empty;
@@ -103,13 +106,38 @@ internal sealed unsafe class WetInk : IDisposable
     // ---- what is shown ------------------------------------------------------------------------------
 
     /// <summary>Sets the colour, the part of the window that is page, and what lies on top of it.</summary>
-    public void Prepare(Color color, bool marker, Rect page, IReadOnlyList<Rect> covered)
+    /// <param name="texture">A picture in place of the colour.</param>
+    /// <param name="place">From page units to pixels of the window.</param>
+    public void Prepare(Color color, bool marker, Texture? texture, Matrix place, Rect page, IReadOnlyList<Rect> covered)
     {
         Fit(); _area = page; _covered = covered;
         if (marker != _marker) { Clear(false); _marker = marker; _opacity = marker ? NoteCanvas.HighlighterOpacity : 1; }
-        if (_brush != null && _color == color) return;
-        Free(ref _brush); _color = color; var c = new Rgba { R = color.R / 255f, G = color.G / 255f, B = color.B / 255f, A = color.A / 255f };
+        // Zooming can need a sharper picture.
+        var tile = texture == null ? null : Textures.Find(texture.File); var picture = tile?.For(texture!.Size * place.M11); if (tile == null) texture = null;
+        if (_brush != null && _color == color && _texture == texture && ReferenceEquals(_picture, picture)) { Place(place); return; }
+        Free(ref _brush); _color = color; _texture = texture; _picture = picture;
+        if (picture != null) { _brush = Pattern(picture); var at = tile!.Place(texture!); _tile = new Matrix(at.Width / picture.PixelWidth, 0, 0, at.Height / picture.PixelHeight, at.X, at.Y); Place(place); return; }
+        var c = new Rgba { R = color.R / 255f, G = color.G / 255f, B = color.B / 255f, A = color.A / 255f };
         void* b; Ok(((delegate* unmanaged[Stdcall]<void*, Rgba*, void*, void**, int>)Of(_screen)[8])(_screen, &c, null, &b)); _brush = b;
+    }
+
+    private BitmapSource? _picture;
+
+    /// <summary>Keeps the texture where it is on the page.</summary>
+    public void Place(Matrix page)
+    {
+        if (_brush == null || _texture == null) return;
+        var m = _tile; m.Append(page); var t = new Turn { M11 = (float)m.M11, M12 = (float)m.M12, M21 = (float)m.M21, M22 = (float)m.M22, X = (float)m.OffsetX, Y = (float)m.OffsetY };
+        ((delegate* unmanaged[Stdcall]<void*, Turn*, void>)Of(_brush)[5])(_brush, &t);
+    }
+
+    private void* Pattern(BitmapSource picture)
+    {
+        int w = picture.PixelWidth, h = picture.PixelHeight; var px = new byte[w * h * 4]; new FormatConvertedBitmap(picture, PixelFormats.Pbgra32, null, 0).CopyPixels(px, w * 4, 0);
+        var props = new BitmapProps { Format = Bgra, Alpha = Premultiplied, DpiX = 96, DpiY = 96 }; void* bitmap, brush;
+        fixed (byte* p = px) Ok(((delegate* unmanaged[Stdcall]<void*, U2, void*, uint, BitmapProps*, void**, int>)Of(_screen)[4])(_screen, new U2 { W = (uint)w, H = (uint)h }, p, (uint)w * 4, &props, &bitmap));
+        try { var all = new Repeat { X = 1, Y = 1, Smooth = 1 }; Ok(((delegate* unmanaged[Stdcall]<void*, void*, Repeat*, void*, void**, int>)Of(_screen)[7])(_screen, bitmap, &all, null, &brush)); return brush; }
+        finally { Free(ref bitmap); }
     }
 
     /// <summary>Adds a part of the stroke that will not change any more. It starts with the last point of the part before.</summary>

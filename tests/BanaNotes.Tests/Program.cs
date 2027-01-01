@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 using BanaNotes;
 
 // Plain checks without a test framework, so building and testing need no downloads.
-if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--pages") || args.Contains("--bars") || args.Contains("--fingers")) || args.Contains("--perf") || args.Contains("--lag"))
+if ((args.Contains("--ui") || args.Contains("--looks") || args.Contains("--colors") || args.Contains("--pages") || args.Contains("--bars") || args.Contains("--fingers")) || args.Contains("--perf") || args.Contains("--lag"))
 {
     int code = 1; var ui = new Thread(() => code = UiTest.Run(args, MiniPdf)); ui.SetApartmentState(ApartmentState.STA); ui.Start(); ui.Join();
     return code;
@@ -435,6 +435,88 @@ Test("page file keeps every value", () =>
         g.Rest(); Check((g.Ahead(20) - Pen(2995)).Length < 0.3, "a pen that rests isn't pushed on"); g.Reset(); g.Add(0, new(5, 5)); g.Add(5, new(9, 5)); Check(g.Ahead(20) == new System.Windows.Point(9, 5), "two points say too little");
         // A sharp corner: the ink must not shoot past it
         g.Reset(); double past = 0; for (int i = 0; i <= 40; i++) { g.Add(i * 5, i <= 20 ? new(i * 5, 0) : new(100, (i - 20) * 5)); past = Math.Max(past, g.Ahead(10).X - 100); } Check(past < 11, $"a sharp corner stays one ({past:0.0})");
+    });
+
+    Test("things that move straight", () =>
+    {
+        Vector Hold(double x, double y, double s = 12) => NoteCanvas.HoldStraight(new(x, y), s);
+        Check(Hold(200, 11) == new Vector(200, 0) && Hold(-200, -11) == new Vector(-200, 0) && Hold(11, 200) == new Vector(0, 200) && Hold(-9, -200) == new Vector(0, -200), "almost straight becomes straight, in all four directions");
+        Check(Hold(200, 30) == new Vector(200, 30) && Hold(150, 150) == new Vector(150, 150) && Hold(200, 5, 0) == new Vector(200, 5) && Hold(200, 5, double.NaN) == new Vector(200, 5) && Hold(0, 0) == new Vector(), "anything else is free, and it can be off");
+        Check(Hold(10, 4) != new Vector(10, 0) && Hold(200, 30, 40).Y == 0, "a short way holds less, and the strength counts");
+        foreach (var s in new[] { 4.0, 12, 48 })
+        {
+            double worst = 0; bool forward = true; for (double y = -199; y < 199; y += 0.5) { double a = Hold(200, y, s).Y, b = Hold(200, y + 0.5, s).Y; worst = Math.Max(worst, Math.Abs(b - a)); forward &= b >= a; }
+            Check(worst <= 1.01 && forward, $"it never jumps with {s} ({worst:0.00})");
+        }
+        var olds = JsonSerializer.Deserialize<Settings>("{}", Library.Json)!; Check(olds.HoldMoves == HoldMoves.Pictures && olds.HoldMoveStrength == 12 && olds.Textures.Count == 0, "settings of older versions help with pictures");
+    });
+
+    Test("textures", () =>
+    {
+        var root = Path.Combine(dir, "textures"); var l = new Library(root); Textures.Folder = Path.Combine(root, "assets");
+        // Left half red, right half blue: as a repeated pattern its edges differ as much as its middle, so it needs no mirror.
+        string Made(string name, int w, int h, Func<int, int, Color> color)
+        {
+            var px = new byte[w * h * 4]; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { var q = color(x, y); int i = (y * w + x) * 4; px[i] = q.B; px[i + 1] = q.G; px[i + 2] = q.R; px[i + 3] = q.A; }
+            var f = Path.Combine(dir, name); File.WriteAllBytes(f, Pictures.ToPng(BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, px, w * 4))); return f;
+        }
+        var t = Textures.Add(l, Made("halves.png", 64, 64, (x, _) => x < 32 ? Colors.Red : Colors.Blue)); var tex = new Texture { File = t.File, Size = 40 };
+        Check(t.Name == "halves" && t.Color is "#7F007F" or "#800080" && Textures.Find(t.File) is { Mirrored: false }, $"a picture becomes a texture ({t.Color})");
+        Check(Textures.Find(Textures.Add(l, Made("slope.png", 64, 64, (x, _) => Color.FromRgb((byte)(x * 4), 0, 0))).File) is { Mirrored: true } m && m.Place(tex).Width == 80, "one whose edges don't meet is mirrored");
+        var clear = Textures.Add(l, Made("clear.png", 8, 8, (_, _) => Color.FromArgb(0, 0, 0, 0))); Check(clear.Color == "#FFFFFF", "see-through parts become white: " + clear.Color);
+        var wide = Textures.Add(l, Made("wide.png", 2000, 20, (_, _) => Colors.Green)); Check(Textures.Find(wide.File)!.Sizes[0].PixelWidth <= 1024, "large pictures are made smaller");
+        bool refused = false; try { var bad = Path.Combine(dir, "bad.png"); File.WriteAllText(bad, "no picture"); Textures.Add(l, bad); } catch (Exception e) when (e is NotSupportedException or FileFormatException or IOException or System.Runtime.InteropServices.COMException) { refused = true; } Check(refused, "something else is refused");
+
+        // Stored, moved and made larger with what it is on
+        var ink = Line(10, 20, 210, 20) with { Width = 30, Color = t.Color, Texture = tex }; var box = new ShapeItem { Kind = ShapeKind.Rectangle, X1 = 10, Y1 = 60, X2 = 210, Y2 = 160, Width = 20, Color = t.Color, Texture = tex };
+        Check(ink.Move(new(5, 7)) is StrokeItem { Texture: { X: 5, Y: 7, Size: 40 } } && ink.Scale(new(0, 0), 2) is StrokeItem { Texture.Size: 80 } && box.Move(new(5, 7)) is ShapeItem { Texture: { X: 5, Y: 7 } } && box.Scale(new(10, 0), 2) is ShapeItem { Texture: { X: -10, Size: 80 } }, "the pattern stays where it is on the ink");
+        var page = new PageFile { Id = l.Data.Notebooks[0].Sections[0].Pages[0].Id, Title = "T", Items = [ink, box], Paper = new Paper { Color = t.Color, Texture = tex with { Strength = 0.5 } } }; l.SavePage(page);
+        var d = l.OpenPage(page.Id)!; Check(d.Paper == page.Paper && d.Items.OfType<StrokeItem>().Single().Texture == tex && d.Items.OfType<ShapeItem>().Single().Texture == tex, "everything comes back");
+        Check(!JsonSerializer.Serialize(new PageFile { Items = [Line(0, 0, 1, 1), new ShapeItem()] }, Library.Json).Contains("Texture"), "pages without one are stored as before");
+        Check((new Paper { Texture = new Texture { File = "", Size = 5 } }).Mended().Texture == null && (new Paper { Texture = tex with { Size = double.NaN, Strength = 9 } }).Mended().Texture is { Size: 200, Strength: 1 }, "impossible values are mended");
+
+        // On the screen and in a PDF
+        foreach (bool pdfs in new[] { false, true })
+        {
+            byte[] At(double x, double y, PageFile p)
+            {
+                if (!pdfs)
+                {
+                    var v = new DrawingVisual(); using (var dc = v.RenderOpen()) { NoteCanvas.FillPaper(dc, p.Paper, new Rect(0, 0, 300, 300), 2); foreach (var i in p.Items) if (i is StrokeItem k) k.Draw(dc); else if (i is ShapeItem h) dc.DrawGeometry(null, h.Pen, h.Outline); }
+                    var b = new RenderTargetBitmap(300, 300, 96, 96, PixelFormats.Pbgra32); b.Render(v); return Pixel(b, x / 300, y / 300);
+                }
+                var f = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".pdf"); var anchor = new ShapeItem { Kind = ShapeKind.Rectangle, X1 = 0, Y1 = 0, X2 = 300, Y2 = 300, Width = 0.2, Color = "#FFFFFF" }; PdfExport.Save([new PageFile { Paper = p.Paper, Items = [anchor, .. p.Items] }], l.AssetPath, f, false);
+                var s = Pdf.PageSizes(f)[0]; double edge = (s.Width - 300.2) / 2; return Pixel(Pdf.Render(f, 0, new Rect(0, 0, 1, 1), (int)s.Width * 2, (int)s.Height * 2), (x + edge) / s.Width, (y + (s.Height - 300.2) / 2) / s.Height);
+            }
+            string n = pdfs ? "PDF: " : "screen: "; var plain = new PageFile { Items = page.Items, Paper = new Paper { Kind = PaperKind.Blank } };
+            bool Red(byte[] p) => p[2] > 200 && p[0] < 60 && p[1] < 60; bool Blue(byte[] p) => p[0] > 200 && p[2] < 60 && p[1] < 60;
+            var (a, b2, c2, e2) = (At(50, 20, plain), At(70, 20, plain), At(90, 60, plain), At(110, 60, plain));
+            Check(Red(a) && Blue(b2), $"{n}ink shows the pattern ({string.Join(",", a)} / {string.Join(",", b2)})"); Check(Red(c2) && Blue(e2), $"{n}shapes do too ({string.Join(",", c2)} / {string.Join(",", e2)})");
+            var soft = new PageFile { Paper = new Paper { Kind = PaperKind.Blank, Color = "#FFFFFF", Texture = tex with { Strength = 0.5 } } }; var half = At(50, 200, soft); Check(half[2] > 240 && half[1] is > 110 and < 145, $"{n}a soft texture lets the colour through ({string.Join(",", half)})");
+        }
+        Check(Textures.Brush("#123456", new Texture { File = "missing.png" }) is SolidColorBrush { Color: { R: 0x12 } }, "a missing picture leaves the plain colour");
+
+        // Cleaning up keeps every texture that is used anywhere, and only those
+        string Own(byte shade) => Textures.Add(l, Made($"own{shade}.png", 8, 8, (_, _) => Color.FromRgb(shade, 1, 2))).File; var names = Enumerable.Range(1, 8).Select(i => Own((byte)(i * 20))).ToArray();
+        l.Settings.Textures.Add(new SavedTexture { File = names[0] }); l.Settings.Pens[0].Texture = new() { File = names[1] }; l.Settings.NewPagePaper = l.Settings.NewPagePaper with { Texture = new() { File = names[2] } };
+        var nb = l.Data.Notebooks[0]; nb.Color = "#3E7C4F"; nb.Texture = new() { File = names[3] }; nb.Sections[0].Texture = new() { File = names[4] };
+        var gone = l.AddSection(nb, "Gone"); gone.Texture = new() { File = names[5] }; l.DeleteSection(nb, gone); var goneBook = l.AddNotebook("Gone too"); goneBook.Texture = new() { File = names[6] }; l.DeleteNotebook(goneBook); var old = l.AddPage(nb.Sections[0]); l.DeletePage(nb.Sections[0], old); l.DeleteForever([l.Data.Bin.First(b => b.Page?.Id == old.Id)]); l.Save(); l.SaveSettings();
+        l = new Library(root); var kept = names.Select(x => File.Exists(l.AssetPath(x))).ToArray(); Check(kept.Take(7).All(x => x) && !kept[7] && File.Exists(l.AssetPath(t.File)), "textures in use stay, others go: " + string.Join(" ", kept));
+        Check(l.Data.Notebooks[0] is { Color: "#3E7C4F", Texture: not null }, "notebooks keep their colour");
+    });
+
+    Test("many pages and sections", () =>
+    {
+        var l = new Library(Path.Combine(dir, "many")); var nb = l.Data.Notebooks[0]; var s = nb.Sections[0]; s.Pages.Clear();
+        foreach (var (title, level) in new[] { ("a", 0), ("b", 1), ("c", 2), ("d", 0) }) { var p = l.AddPage(s); p.Title = title; p.Level = level; l.SavePage(new PageFile { Id = p.Id, Title = title, Items = [new TextItem { Text = title }] }); }
+        string Now() => string.Join(" ", s.Pages.Select(p => new string('.', p.Level) + p.Title)); var first = s.Pages.ToList();
+        var copies = l.CopyPages(s, [first[0]]); Check(Now() == "a .b ..c a (copy) d", "a copy never splits what is inside a page: " + Now()); s.Pages.Remove(copies[0]);
+        copies = l.CopyPages(s, [first[0], first[1]]); Check(copies.Count == 2 && Now() == "a .b ..c a (copy) .b (copy) d", "copies keep their levels: " + Now());
+        Check(copies.All(x => first.All(f => f.Id != x.Id)) && l.OpenPage(copies[1].Id) is { Title: "b (copy)" } o && o.Items.OfType<TextItem>().Single().Text == "b", "and are pages of their own");
+        var paper = new Paper(PaperKind.Grid, 22) { Color = "#FBF3DC" }; l.SetPaper(first[3].Id, paper); Check(l.PaperOf(first[3].Id) == paper && l.OpenPage(first[3].Id) is { Paper: var back } od && back == paper && od.Items.Count == 1 && od.Title == "d", "the paper of a closed page changes, and nothing else");
+        l.SetPaper(Guid.NewGuid(), paper); Check(l.PaperOf(Guid.NewGuid()) == new Paper(), "a missing page is no problem");
+        var big = new PageFile { Id = first[2].Id, Title = new string('x', 9000), Paper = paper, Items = [new TextItem { Text = "kept" }] }; l.SavePage(big); Check(l.PaperOf(first[2].Id) == paper, "the paper is also found behind a very long title");
+        var x = l.AddSection(nb, "x"); var y = l.AddSection(nb, "y"); var z = l.AddSection(nb, "z", nb.Sections.IndexOf(x) + 1); Check(string.Join("", nb.Sections.Skip(1).Select(q => q.Name)) == "xzy", "a section can come between others");
     });
 
     Test("damaged and unusual files", () =>

@@ -45,8 +45,8 @@ internal static partial class UiTest
 
     public static int Run(string[] args, Func<string, int, byte[]> miniPdf)
     {
-        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks"), pages = args.Contains("--pages"), bars = args.Contains("--bars"), fingers = args.Contains("--fingers");
-        var outDir = perf || fingers ? "" : args[Array.IndexOf(args, looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (outDir != "") Directory.CreateDirectory(outDir);
+        bool lag = args.Contains("--lag"), perf = args.Contains("--perf") || lag, looks = args.Contains("--looks") || args.Contains("--colors"), pages = args.Contains("--pages"), bars = args.Contains("--bars"), fingers = args.Contains("--fingers");
+        var outDir = perf || fingers ? "" : args[Array.IndexOf(args, args.Contains("--colors") ? "--colors" : looks ? "--looks" : pages ? "--pages" : bars ? "--bars" : "--ui") + 1]; if (outDir != "") Directory.CreateDirectory(outDir);
         var app = new App(); app.InitializeComponent();
         app.DispatcherUnhandledException += (_, e) => { _failed++; Console.WriteLine("FAILED: error in the app: " + e.Exception); };
         app.Startup += (_, _) => app.Dispatcher.BeginInvoke(async () =>
@@ -419,6 +419,24 @@ internal static partial class UiTest
             await RightClick(At("a")); Save(w, System.IO.Path.Combine(outDir, $"menu{(int)side}.png")); await Choose("New page inside this one"); Check(Titles() == "a .b .new new c", $"{n}or inside: {Titles()}");
             if (side == SidebarStyle.TwoColumns) { await RightClick(At("c") + new Vector(0, 90)); await Choose("New page"); Check(Titles() == "a .b .new new c new", $"{n}on empty space it goes to the end: {Titles()}"); }
             Fill("a .b c d"); await Press(At("a")); await With(0x11, () => Press(At("c"))); await RightClick(At("c")); await Choose("Delete 3 pages"); Check(Now() == "d" && Open() == "d" && lib.Data.Bin.Count >= 2, $"{n}several are deleted: {Now()}");
+            // Sections and notebooks are moved by holding them too
+            {
+                string Books() => string.Join(" | ", lib.Data.Notebooks.Select(b => b.Name + ": " + string.Join(" ", b.Sections.Select(x => x.Name)))); nb.Name = "One"; sec.Name = "A"; other.Name = "B"; nb.Sections.RemoveAll(x => x != sec && x != other); nb.Sections.Sort((x, y) => x.Name.CompareTo(y.Name)); lib.Data.Notebooks.RemoveAll(b => b != nb);
+                var third = lib.AddSection(nb, "C"); var two = lib.AddNotebook("Two"); two.Sections.Clear(); var far = lib.AddSection(two, "D"); Fill("a b"); var start = Books(); Check(start == "One: A B C | Two: D", "a list to start with: " + start);
+                Point Mid(object what, double y = .5) { var r = w.BookRow(what)!; return r.TranslatePoint(new Point(r.ActualWidth * .45, r.ActualHeight * y), browse); }
+                await Press(Mid(other)); Check(Open() != "a" && w.BookRow(other)!.IsVisible, n + "a click still opens a section"); w.OpenPageForTest(sec, sec.Pages[0]); w.UpdateLayout();
+                await Drag(Mid(third), Mid(other, .1), $"book-section{(int)side}.png"); Check(Books() == "One: A C B | Two: D" && Open() == "a", $"{n}a section moves up and the open page stays: {Books()}");
+                await Drag(Mid(third), Mid(far, .95)); Check(Books() == "One: A B | Two: D C", $"{n}and into another notebook: {Books()}"); await Drag(Mid(third), Mid(far, .1)); Check(Books() == "One: A B | Two: C D", $"{n}first there: {Books()}");
+                await Drag(Mid(sec), Mid(third, .95)); Check(Books() == "One: B | Two: C A D" && Open() == "a", $"{n}the open section moves with its page: {Books()}"); await Drag(Mid(sec), Mid(nb, .9)); Check(Books() == "One: A B | Two: C D", $"{n}and back below the name of a notebook: {Books()}");
+                await Drag(Mid(other), Mid(third), null, () => Key(0x1B)); Check(Books() == "One: A B | Two: C D" && marks.Visibility != Visibility.Visible && w.BookRow(other)!.Opacity == 1, $"{n}Esc cancels: {Books()}"); await Drag(Mid(other), Mid(other) + new Vector(0, 6)); Check(Books() == "One: A B | Two: C D", $"{n}a small way changes nothing: {Books()}");
+                await Drag(Mid(two), Mid(nb, .1), $"book{(int)side}.png"); Check(Books() == "Two: C D | One: A B", $"{n}a notebook moves: {Books()}"); await Drag(Mid(two), Mid(other, 1)); Check(Books() == "One: A B | Two: C D", $"{n}and back to the end: {Books()}");
+                await RightClick(Mid(other)); await Task.Delay(100); Save(w, System.IO.Path.Combine(outDir, $"book-menu{(int)side}.png")); var theirs = w.BookRow(other)!.ContextMenu; Check(theirs.IsOpen && theirs.Items.OfType<System.Windows.Controls.MenuItem>().First().Header as string == "New section…", n + "a right-click on a section offers a new one"); theirs.IsOpen = false; await Task.Delay(120);
+                if (side == SidebarStyle.TwoColumns)
+                {
+                    await RightClick(Mid(w.BookRow(far) == null ? third : far) + new Vector(0, 120)); var offers = w.MenuForTest!.Items.OfType<System.Windows.Controls.MenuItem>().Select(x => x.Header as string).ToList(); Check(w.MenuForTest.IsOpen && offers.SequenceEqual(["New section in One…", "New notebook…"]), "so does empty space: " + string.Join(", ", offers)); w.MenuForTest.IsOpen = false; await Task.Delay(120);
+                }
+                lib.Data.Notebooks.Remove(two); nb.Name = "Winter semester"; sec.Name = "Analysis"; other.Name = "Physics"; Fill("a");
+            }
             // Keyboard
             Fill("a .b c"); await Press(At("a")); await Key(0x25); Check(Now() == "a+ .b c", $"{n}Left closes: {Now()}"); await Key(0x28); Check(Open() == "c", $"{n}Down skips what is hidden: {Open()}"); await Key(0x26); await Key(0x27); Check(Now() == "a .b c" && Open() == "a", $"{n}Right opens: {Now()}");
             w.OpenPageForTest(sec, sec.Pages[1]); sec.Pages[0].Folded = true; w.OpenPageForTest(sec, sec.Pages[1]); Check(!sec.Pages[0].Folded, n + "opening a hidden page shows it");
@@ -638,6 +656,8 @@ internal static partial class UiTest
         { var p = lib.AddPage(sec); p.Title = t; lib.SavePage(new PageFile { Id = p.Id, Title = t, Items = [new TextItem { Text = "Notes on " + t, X = 60, Y = 160 }] }); }
 
         sec.Pages[1].Level = 1; sec.Pages[2].Level = 2;
+        // A part of its own, so both can run at the same time
+        if (Environment.GetCommandLineArgs().Contains("--colors")) { await ColorsAndMany(); return; }
 
         double room = 0;
         foreach (var (theme, spacing, side) in new[] { (Theme.Light, Spacing.Large, SidebarStyle.TwoColumns), (Theme.Light, Spacing.Medium, SidebarStyle.TwoColumns), (Theme.Dark, Spacing.Medium, SidebarStyle.OneColumn),
@@ -678,6 +698,73 @@ internal static partial class UiTest
             if (width == 620) await Shot($"narrow-{size}.png");
         }
         w.Width = wide; w.WindowState = normal;
+
+        // Colours of notebooks and sections, textures, several pages at once, and things that move straight
+        async Task ColorsAndMany()
+        {
+            var side = s.Sidebar; s.Sidebar = SidebarStyle.TwoColumns; s.Spacing = Spacing.Medium; w.ApplyLookForTest(); w.ShowTab("Draw"); await Task.Delay(150);
+            void From(FrameworkElement on, string text) { var i = on.ContextMenu!.Items.OfType<System.Windows.Controls.MenuItem>().FirstOrDefault(x => x.Header as string == text); Check(i != null, $"a right-click offers '{text}'"); i?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent)); }
+            void Hue(string c) => Every(panel.Child).OfType<System.Windows.Controls.Button>().Last(b => (b.Tag as string) == c).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            System.Windows.Controls.Button? Pattern(SavedTexture t) => Every(panel.Child).OfType<System.Windows.Controls.Button>().FirstOrDefault(b => b.Tag is SavedTexture x && x.File == t.File);
+            void Hit2(System.Windows.Controls.Button? b) { Check(b != null, "the texture is offered"); b?.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); }
+            void Type(int box, string text) => Every(Every(panel.Child).OfType<NumberBox>().ElementAt(box)).OfType<System.Windows.Controls.TextBox>().First().Text = text;
+            // Two patterns made here: checks, and something like wood
+            string Draw(string name, int wide2, int high, Func<int, int, (double r, double g, double b)> f)
+            {
+                var px = new byte[wide2 * high * 4]; for (int y = 0; y < high; y++) for (int x = 0; x < wide2; x++) { var q = f(x, y); int i = (y * wide2 + x) * 4; px[i] = (byte)q.b; px[i + 1] = (byte)q.g; px[i + 2] = (byte)q.r; px[i + 3] = 255; }
+                var file2 = System.IO.Path.Combine(outDir, name + ".png"); File.WriteAllBytes(file2, Pictures.ToPng(BitmapSource.Create(wide2, high, 96, 96, PixelFormats.Bgra32, null, px, wide2 * 4))); return file2;
+            }
+            var checks = w.SaveTexture(Draw("Checks", 120, 120, (x, y) => { bool a = x / 60 % 2 == 0, b = y / 60 % 2 == 0; return a && b ? (178, 52, 52) : a || b ? (214, 140, 130) : (246, 236, 222); }))!;
+            var wood = w.SaveTexture(Draw("Wood", 256, 256, (x, y) => { double v = Math.Sin(y / 9.0 + Math.Sin(x / 40.0) * 2) * 14 + Math.Sin(y * 1.7 + x / 60.0) * 7; return (176 + v, 128 + v, 82 + v); }))!;
+            Check(s.Textures.Count == 2 && s.Textures[0].File == wood.File, "textures are in the list, newest first");
+
+            // Notebook
+            var nbRow = w.BookRow(nb)!; From(nbRow, "Colour…"); await Task.Delay(250); Check(panel.IsOpen, "the colours of a notebook open"); Hue("#1F5FBF"); await Task.Delay(100); Check(nb.Color == "#1F5FBF" && nb.Texture == null && panel.IsOpen && w.BookRow(nb) == nbRow, "a notebook gets a colour while the menu stays");
+            Picture((FrameworkElement)panel.Child, "color-book-panel.png"); await Shot("color-book.png"); var at2 = ((FrameworkElement)panel.Child).PointToScreen(new Point(0, 0)); var rowAt = nbRow.PointToScreen(new Point(nbRow.ActualWidth, 0)); Check(at2.X >= rowAt.X - 12, $"and is beside it, not on it ({at2.X:0}, {rowAt.X:0})");
+            Press(panel.Child, "A small book"); await Task.Delay(100); Check(s.BookStyle == BookStyle.Cover, "it can be a small book"); await Shot("color-book-cover.png"); Press(panel.Child, "The whole row");
+            Hit2(Pattern(wood)); await Task.Delay(100); Check(nb.Texture?.File == wood.File && nb.Color == wood.Color && Every(panel.Child).OfType<NumberBox>().Count() == 0, "or a texture, with its average colour beside it"); await Shot("color-book-texture.png");
+            Press(panel.Child, "No colour"); Check(nb.Color == null && nb.Texture == null, "and back to none"); Hit2(Pattern(checks)); panel.IsOpen = false; await Task.Delay(150);
+            // Section
+            var second = nb.Sections[1]; From(w.BookRow(second)!, "Colour…"); await Task.Delay(200); Hue("#D0342C"); Check(second.Color == "#D0342C", "a section gets a colour"); Hit2(Pattern(wood)); Check(second.Texture?.File == wood.File, "or a texture"); await Task.Delay(80); await Shot("color-section.png"); panel.IsOpen = false; await Task.Delay(120);
+            Check(new Library(lib.Root + "-none") != null && File.ReadAllText(System.IO.Path.Combine(lib.Root, "library.json")).Contains(wood.File), "colours are saved"); Directory.Delete(lib.Root + "-none", true);
+            var names2 = new[] { "New section…", "Rename…", "Colour…", "Move up", "Move down", "Delete section" }; Check(w.BookRow(second)!.ContextMenu.Items.OfType<System.Windows.Controls.MenuItem>().Select(x => x.Header as string).SequenceEqual(names2), "the menu of a section has everything");
+
+            // Paper with a texture, and its size and strength
+            w.OpenPageForTest(sec, sec.Pages[0]); await Task.Delay(100); var paperWas = c.Page!.Paper; w.ShowTab("View"); Click("paper"); await Task.Delay(200);
+            Hit2(Pattern(wood)); await Task.Delay(150); Check(c.Page.Paper.Texture?.File == wood.File && c.Page.Paper.Color == wood.Color, "a page gets a texture"); await Shot("texture-page.png"); Picture((FrameworkElement)panel.Child, "texture-page-panel.png");
+            Press(panel.Child, "Soft"); Check(c.Page.Paper is { Texture.Strength: 0.25, Color: "#FFFFFF" }, "it can be softer, and then fades into white"); Type(Every(panel.Child).OfType<NumberBox>().Count() - 1, "30"); Check(Math.Abs(c.Page.Paper.Texture!.Size - 30 * Units.Mm) < 0.1 && c.Page.Paper.Texture.Strength == 0.25, $"and smaller ({c.Page.Paper.Texture.Size:0.0})"); await Task.Delay(120); await Shot("texture-page-soft.png");
+            Hue("#FFFFFF"); Check(c.Page.Paper.Texture == null && c.Page.Paper.Color == "#FFFFFF", "a plain colour takes it away"); panel.IsOpen = false; c.SetPaper(paperWas); await Task.Delay(120);
+
+            // A pen with a texture, and its ink
+            w.ShowTab("Draw"); c.Tool = Tool.Pen; s.Pen = 0; var (colorWas, widthWas) = (s.Pens[0].Color, s.Pens[0].Width); Hit3(w.PensOnDraw[0]); if (!panel.IsOpen) Hit3(w.PensOnDraw[0]); await Task.Delay(200); Hit2(Pattern(checks)); await Task.Delay(120);
+            Check(s.Pens[0].Texture?.File == checks.File && s.Pens[0].Color == checks.Color, "a pen gets a texture"); Picture((FrameworkElement)panel.Child, "texture-pen-panel.png"); Type(1, "8"); Check(Math.Abs(s.Pens[0].Texture!.Size - 8 * Units.Mm) < 0.1, $"with its own size ({s.Pens[0].Texture!.Size:0.0})"); Type(0, "5"); panel.IsOpen = false; await Task.Delay(100);
+            int n2 = c.Page.Items.Count; c.PenHover(new(200, 480), false); c.PenDown(new(new(200, 480), 0.5f), false, false); c.PenMove([.. Enumerable.Range(1, 40).Select(i => new PenSample(new(200 + i * 9, 480 + Math.Sin(i / 4.0) * 40), 0.6f))]); await Task.Delay(80); c.PenUp(new(new(560, 480), 0)); c.PenLeave(); await Task.Delay(100);
+            var drawn = c.Page.Items.OfType<StrokeItem>().MaxBy(i => i.Z)!; Check(c.Page.Items.Count == n2 + 1 && drawn.Texture?.File == checks.File, "its ink has the texture"); await Shot("texture-ink.png");
+            c.SelectForTest([drawn]); Check(c.SelectedTexture?.File == checks.File, "the selection knows it"); c.Recolor("#1F5FBF"); Check(c.Page.Find(drawn.Id) is StrokeItem { Texture: null, Color: "#1F5FBF" }, "other ink can take a plain colour"); c.Page.Undo(); c.Page.Undo(); c.ClearSelection(); Check(c.Page.Items.Count == n2, "and all of it can be undone");
+            (s.Pens[0].Color, s.Pens[0].Width, s.Pens[0].Texture) = (colorWas, widthWas, null);
+
+            // Paper of several pages at once, of which only one is open
+            var three = sec.Pages.ToList(); var papers = three.Select(p => lib.OpenPage(p.Id)!.Paper).ToList(); var listBox = Get<System.Windows.Controls.ListBox>("Pages"); listBox.SelectedItems.Clear(); foreach (var p in three) listBox.SelectedItems.Add(p); await Task.Delay(80);
+            var open2 = c.Page.Id; await Right((UIElement)listBox.ItemContainerGenerator.ContainerFromItem(three[1])); Picture(menu(), "many-menu.png"); Choose("Paper and colour of 3 pages…"); await Task.Delay(250); Check(panel.IsOpen, "the paper of several pages opens");
+            Press(panel.Child, "Grid"); await Task.Delay(100); Hue("#FBF6E6"); await Task.Delay(100); Picture((FrameworkElement)panel.Child, "many-panel.png"); await Shot("many.png"); Check(c.Page.Id == open2 && c.Page.Paper is { Kind: PaperKind.Grid, Color: "#FBF6E6" }, "the open page changes at once"); await Task.Delay(1300);
+            Check(three.Where(p => p.Id != open2).All(p => lib.OpenPage(p.Id) is { Paper: { Kind: PaperKind.Grid, Color: "#FBF6E6" } } d && d.Items.Count > 0), "and the closed ones too, with their notes");
+            Press(panel.Child, "Back to how it was"); await Task.Delay(1300); Check(three.Select((p, i) => p.Id == open2 ? c.Page.Paper == papers[i] : lib.OpenPage(p.Id)!.Paper == papers[i]).All(x => x), "back to how they were"); panel.IsOpen = false;
+            // Duplicate, move, export
+            await Right((UIElement)listBox.ItemContainerGenerator.ContainerFromItem(three[1])); Choose("Duplicate 3 pages"); await Task.Delay(150); Check(sec.Pages.Count == 6 && listBox.SelectedItems.Count == 3 && sec.Pages.Skip(3).All(p => p.Title.EndsWith(" (copy)")) && sec.Pages.Skip(3).Select(p => p.Level).SequenceEqual([0, 1, 2]), "several pages are duplicated: " + string.Join(", ", sec.Pages.Select(p => p.Title)));
+            await Right((UIElement)listBox.ItemContainerGenerator.ContainerFromItem(sec.Pages[3])); var into = nb.Sections[2]; int were = into.Pages.Count; Choose("Move to", into.Name); await Task.Delay(150); Check(sec.Pages.Count == 3 && into.Pages.Count == were + 3, $"and moved with the menu ({sec.Pages.Count}, {into.Pages.Count})");
+            foreach (var p in into.Pages.Skip(were).ToList()) { lib.DeletePage(into, p); } lib.DeleteForever(lib.Data.Bin); w.OpenPageForTest(sec, sec.Pages[0]); await Task.Delay(100);
+            listBox.SelectedItems.Clear(); listBox.SelectedItems.Add(sec.Pages[1]); listBox.SelectedItems.Add(sec.Pages[2]); await Right((UIElement)listBox.ItemContainerGenerator.ContainerFromItem(sec.Pages[2])); Choose("Export 2 pages…"); await Task.Delay(600);
+            var sheets = Get<FrameworkElement>("FilePage"); Check(sheets.IsVisible && Every(sheets).OfType<IconButton>().Any(x => x is { Label: "2 chosen pages", On: true }), "the chosen pages can be exported"); await Shot("many-export.png"); w.CloseFile(); await Task.Delay(100); w.OpenPageForTest(sec, sec.Pages[0]);
+
+            // Moving a picture almost level keeps it level
+            var asset = lib.AddAsset(File.ReadAllBytes(System.IO.Path.Combine(outDir, "Checks.png")), ".png"); var pic = new MediaItem { Asset = asset, X = 250, Y = 300, W = 200, H = 150, Z = c.Page.NextZ() }; c.Page.Change([], [pic]); c.ZoomTo(1); c.ScrollTo(0, 0); c.Tool = Tool.Select; await Task.Delay(100);
+            async Task<MediaItem> Carry(Vector by, string? shot = null) { c.SelectForTest([c.Page!.Find(pic.Id)!]); var o = c.ViewOrigin; var a = new Point(350 - o.X, 375 - o.Y); c.PenDown(new(a, 0.5f), false, false); for (int i = 1; i <= 20; i++) c.PenMove([new(a + by * i / 20, 0.5f)]); await Task.Delay(50); if (shot != null) await Shot(shot); c.PenUp(new(a + by, 0)); c.PenLeave(); var m = (MediaItem)c.Page.Find(pic.Id)!; c.Page.Undo(); return m; }
+            var level = await Carry(new(180, 8), "straight.png"); Check(Math.Abs(level.X - 430) < 0.01 && level.Y == 300, $"a picture stays exactly level ({level.X:0.00}, {level.Y:0.00})"); var upright = await Carry(new(-7, 160)); Check(upright.X == 250 && Math.Abs(upright.Y - 460) < 0.01, $"or upright ({upright.X:0.00}, {upright.Y:0.00})");
+            var free = await Carry(new(180, 60)); Check(Math.Abs(free.X - 430) < 0.01 && Math.Abs(free.Y - 360) < 0.01, "anything else is free"); s.HoldMoves = HoldMoves.Off; free = await Carry(new(180, 8)); Check(Math.Abs(free.Y - 308) < 0.01, $"and it can be off ({free.Y:0.00})"); s.HoldMoves = HoldMoves.Pictures;
+            s.HoldMoveStrength = 4; free = await Carry(new(180, 9)); Check(Math.Abs(free.Y - 309) < 0.01, $"less strength holds less ({free.Y:0.00})"); s.HoldMoveStrength = 12; c.Page.Undo(); c.ClearSelection(); c.Tool = Tool.Pen;
+            nb.Color = null; nb.Texture = null; second.Texture = null; s.Textures.Clear(); s.LastColors.Clear(); s.LastSizes.Clear(); s.Sidebar = side; w.ApplyLookForTest(); Check(sec.Pages.Count == 3, "nothing is left over");
+        }
+        void Hit3(UIElement b) => b.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
 
         // Pens on Draw: add, change, move, remove, bring back
         System.Windows.Controls.ContextMenu menu() => w.MenuForTest!;
@@ -884,8 +971,13 @@ internal static partial class UiTest
         var rnd = new Random(1); double z = c.Page!.NextZ();
         // A page as it is in real life: 400 strokes, on squares
         c.SetPaper(new Paper(PaperKind.Grid, 5 * Units.Mm)); var few = Enumerable.Range(0, 400).Select(i => (Item)new StrokeItem { Z = z++, Width = 2.2, Points = Enumerable.Range(0, 30).SelectMany(k => new[] { (float)(40 + i % 20 * 40 + k * 1.1), (float)(140 + i / 20 * 60 + Math.Sin(k / 3.0) * 9), .5f }).ToArray() }).ToList(); c.Page.Change([], few); await Task.Delay(500);
-        foreach (var (name, by) in new[] { ("down", new Vector(0, 9)), ("diagonal", new Vector(7, 9)) })
+        foreach (var (name, by) in new[] { ("down", new Vector(0, 9)), ("diagonal", new Vector(7, 9)), ("diagonal with a texture", new Vector(7, 9)) })
         {
+            if (name.Contains("texture"))
+            {
+                var px = new byte[500 * 500 * 4]; rnd.NextBytes(px); for (int k = 3; k < px.Length; k += 4) px[k] = 255; var f = System.IO.Path.Combine(w.LibraryForTest.Root, "noise.png"); File.WriteAllBytes(f, Pictures.ToPng(BitmapSource.Create(500, 500, 96, 96, PixelFormats.Bgra32, null, px, 2000)));
+                var t2 = w.SaveTexture(f)!; c.SetPaper(new Paper(PaperKind.Grid, 5 * Units.Mm) { Color = "#FFFFFF", Texture = new Texture { File = t2.File, Size = 300, Strength = 0.5 } });
+            }
             c.ScrollTo(0, 0); await Task.Delay(300); var gaps = new List<double>(); var last = TimeSpan.Zero; int i = 0;
             EventHandler each = (_, e) => { var now = ((RenderingEventArgs)e).RenderingTime; if (now == last) return; if (last != default) gaps.Add((now - last).TotalMilliseconds); last = now; c.GlideBy(i++ < 50 ? by : -by, true); };
             CompositionTarget.Rendering += each; await Task.Delay(1700); CompositionTarget.Rendering -= each; gaps.Sort(); int late = gaps.Count(g => g > 25);

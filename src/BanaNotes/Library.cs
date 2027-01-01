@@ -20,8 +20,15 @@ public sealed class PageRef
     /// <summary>The open page is hidden inside this one.</summary>
     [JsonIgnore] public bool HoldsOpenPage { get; set; }
 }
-public sealed class Section { public Guid Id { get; set; } = Guid.NewGuid(); public string Name { get; set; } = ""; public string Color { get; set; } = "#3E7C4F"; public List<PageRef> Pages { get; set; } = []; }
-public sealed class Notebook { public Guid Id { get; set; } = Guid.NewGuid(); public string Name { get; set; } = ""; public List<Section> Sections { get; set; } = []; }
+public sealed class Section { public Guid Id { get; set; } = Guid.NewGuid(); public string Name { get; set; } = ""; public string Color { get; set; } = "#3E7C4F"; [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; set; } public List<PageRef> Pages { get; set; } = []; }
+public sealed class Notebook
+{
+    public Guid Id { get; set; } = Guid.NewGuid(); public string Name { get; set; } = "";
+    /// <summary>Null for no colour.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Color { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; set; }
+    public List<Section> Sections { get; set; } = [];
+}
 
 /// <summary>Something in the bin. Exactly one of Notebook, Section and Page is set.</summary>
 public sealed class BinEntry
@@ -58,11 +65,16 @@ public sealed class PenPreset
     public double Width { get; set; } = 2;
     public bool Highlighter { get; set; }
     public bool Pressure { get; set; } = true;
+    /// <summary>A picture in place of the colour.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Texture? Texture { get; set; }
     /// <summary>Not on the Draw tab, only on an own toolbar.</summary>
     public bool OnlyMine { get; set; }
 }
 
 public enum PenButton { Lasso, Eraser, Pan }
+public enum HoldMoves { Off, Pictures, All }
+/// <summary>How the colour of a notebook shows in the list.</summary>
+public enum BookStyle { Row, Cover }
 
 public sealed class Settings
 {
@@ -88,6 +100,7 @@ public sealed class Settings
     /// <summary>The last colours chosen for ink and text, and for pages, newest first.</summary>
     public List<string> LastColors { get; set; } = [];
     public List<string> LastPageColors { get; set; } = [];
+    public List<string> LastBookColors { get; set; } = [];
     /// <summary>The last sizes, for each kind of size.</summary>
     public Dictionary<string, List<double>> LastSizes { get; set; } = [];
     /// <summary>Pens taken off the toolbars, newest first.</summary>
@@ -129,6 +142,12 @@ public sealed class Settings
     public double HoldAngles { get; set; } = 90;
     /// <summary>How far, in degrees, the pen can be away from such an angle with the line still exactly on it.</summary>
     public double HoldStrength { get; set; } = 5;
+    /// <summary>Which things are held level or upright while they are moved, and how strongly, in pixels on the screen.</summary>
+    public HoldMoves HoldMoves { get; set; } = HoldMoves.Pictures;
+    public double HoldMoveStrength { get; set; } = 12;
+    /// <summary>Pictures to choose from wherever a colour is chosen.</summary>
+    public List<SavedTexture> Textures { get; set; } = [];
+    public BookStyle BookStyle { get; set; } = BookStyle.Row;
     public SidebarStyle Sidebar { get; set; } = SidebarStyle.TwoColumns;
     /// <summary>Marks whatever is selected in the menus and lists.</summary>
     public string Accent { get; set; } = "#FFD94D";
@@ -304,10 +323,10 @@ public sealed class Library
         }
         foreach (var n in other.Data.Notebooks)
         {
-            var book = new Notebook { Name = n.Name };
+            var book = new Notebook { Name = n.Name, Color = n.Color, Texture = n.Texture };
             foreach (var s in n.Sections)
             {
-                var section = new Section { Name = s.Name, Color = s.Color };
+                var section = new Section { Name = s.Name, Color = s.Color, Texture = s.Texture };
                 foreach (var p in s.Pages)
                 {
                     if (ReadJson<PageFile>(other.PagePath(p.Id), Json) is not { } page) continue;
@@ -321,10 +340,11 @@ public sealed class Library
         return books;
     }
 
-    public Section AddSection(Notebook nb, string name)
+    /// <param name="at">The place among the sections, or -1 for the end.</param>
+    public Section AddSection(Notebook nb, string name, int at = -1)
     {
         var s = new Section { Name = name, Color = SectionColors[nb.Sections.Count % SectionColors.Length] };
-        nb.Sections.Add(s); Save();
+        nb.Sections.Insert(at < 0 || at > nb.Sections.Count ? nb.Sections.Count : at, s); Save();
         return s;
     }
 
@@ -342,6 +362,43 @@ public sealed class Library
         SavePage(page); var r = new PageRef { Id = page.Id, Title = page.Title, Created = page.Created };
         s.Pages.Add(r); PageTree.Tidy(s.Pages); Save();
         return r;
+    }
+
+    /// <summary>Copies pages, with their levels, to the place after them. Returns the copies.</summary>
+    public List<PageRef> CopyPages(Section s, IReadOnlyList<PageRef> pages)
+    {
+        var copies = new List<PageRef>(); int at = pages.Count == 0 ? 0 : pages.Max(p => s.Pages.IndexOf(p)) + 1;
+        foreach (var p in pages)
+        {
+            if (ReadJson<PageFile>(PagePath(p.Id), Json) is not { } page) continue;
+            page.Id = Guid.NewGuid(); page.Created = DateTime.Now; if (page.Title.Trim() != "") page.Title += " (copy)";
+            SavePage(page); copies.Add(new PageRef { Id = page.Id, Title = page.Title, Created = page.Created, Level = p.Level, Folded = p.Folded });
+        }
+        // Never in the middle of what is inside another page.
+        while (copies.Count > 0 && at < s.Pages.Count && s.Pages[at].Level > copies[0].Level) at++;
+        s.Pages.InsertRange(at, copies); PageTree.Tidy(s.Pages); Save();
+        return copies;
+    }
+
+    /// <summary>The paper of a page that isn't open. Only reads the start of the file, since the ink after it can be long.</summary>
+    public Paper PaperOf(Guid id)
+    {
+        try
+        {
+            using var s = OpenRead(PagePath(id)); var start = new byte[8192]; int n = s.ReadAtLeast(start, start.Length, false);
+            var r = new Utf8JsonReader(start.AsSpan(0, n), false, default);
+            while (r.Read())
+                if (r.TokenType == JsonTokenType.PropertyName && r.CurrentDepth == 1 && r.ValueTextEquals("Paper") && r.Read()) return (JsonSerializer.Deserialize<Paper>(ref r, Json) ?? new()).Mended();
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { }
+        return OpenPage(id)?.Paper ?? new Paper();
+    }
+
+    /// <summary>Changes only the paper of a page that isn't open. Safe to call from a background thread.</summary>
+    public void SetPaper(Guid id, Paper paper)
+    {
+        if (!File.Exists(PagePath(id)) || ReadJson<PageFile>(PagePath(id), Json) is not { } page || page.Format > new PageFile().Format) return;
+        page.Paper = paper; WriteJson(PagePath(id), page, Json);
     }
 
     public (Notebook, Section, PageRef)? Locate(Guid page)
@@ -410,11 +467,17 @@ public sealed class Library
 
     private void RemoveUnusedAssets()
     {
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase); void Use(Texture? t) { if (t?.File is { } f) used.Add(f); }
+        foreach (var t in Settings.Textures) used.Add(t.File);
+        foreach (var p in Settings.Pens.Concat(Settings.OldPens)) Use(p.Texture);
+        Use(Settings.NewPagePaper.Texture);
+        var binned = Data.Bin.Select(b => b.Notebook).OfType<Notebook>().ToList();
+        foreach (var n in Data.Notebooks.Concat(binned)) { Use(n.Texture); foreach (var s in n.Sections) Use(s.Texture); }
+        foreach (var b in Data.Bin) Use(b.Section?.Texture);
         foreach (var f in Directory.EnumerateFiles(P("pages"), "*.json*"))
         {
             // A page that cannot be read might still need its files, so then nothing is removed.
-            try { using var s = File.OpenRead(f); foreach (var m in JsonSerializer.Deserialize<PageFile>(s, Json)!.Items.OfType<MediaItem>()) used.Add(m.Asset); }
+            try { using var s = File.OpenRead(f); var page = JsonSerializer.Deserialize<PageFile>(s, Json)!; Use(page.Paper?.Texture); foreach (var i in page.Items) { if (i is MediaItem m) used.Add(m.Asset); Use((i as StrokeItem)?.Texture ?? (i as ShapeItem)?.Texture); } }
             catch (Exception e) when (e is JsonException or IOException or NullReferenceException or ArgumentNullException) { return; }
         }
         foreach (var f in Directory.EnumerateFiles(P("assets")))

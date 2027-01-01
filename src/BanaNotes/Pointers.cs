@@ -160,7 +160,7 @@ public sealed class PointerPicture(Func<Paper> paper, Func<Drawing> pointer, Act
     {
         var all = new Rect(RenderSize); if (all.Width < 2 || all.Height < 2) return;
         dc.PushClip(new RectangleGeometry(all, 6, 6));
-        dc.DrawRectangle(NoteCanvas.Frozen(paper().Color), null, all); behind?.Invoke(dc, RenderSize);
+        NoteCanvas.FillPaper(dc, paper(), all, 2); behind?.Invoke(dc, RenderSize);
         var d = pointer(); var b = d.Bounds;
         double k = At == null ? Math.Min(1, Math.Min((all.Width - 4) / b.Width, (all.Height - 4) / b.Height)) : 1;
         var to = At ?? new Point(all.Width / 2 - (b.X + b.Width / 2) * k, all.Height / 2 - (b.Y + b.Height / 2) * k);

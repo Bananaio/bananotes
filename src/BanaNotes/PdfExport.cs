@@ -42,14 +42,14 @@ public static class PdfExport
                         var m = new Matrix(s.Scale, 0, 0, -s.Scale, s.Left - s.Area.X * s.Scale, s.H - s.Top + s.Area.Y * s.Scale);
                         // On A4 the paper fills the whole sheet, like real lined paper. Otherwise the page is exactly as large as the notes.
                         var back = m; back.Invert(); var full = a4 ? new Rect(back.Transform(new Point(0, s.H)), back.Transform(new Point(s.W, 0))) : s.Area;
-                        DrawPaper(p, page.Paper, full, m, false);
+                        DrawPaper(doc, p, page.Paper, full, m, false);
                         foreach (var i in items)
                             if (bounds[i.Id].IntersectsWith(s.Area)) Draw(doc, p, i, m, assetPath, forms);
                         if (a4)
                         {
                             // Whatever reaches over the cut belongs to the sheet before or after, so paper covers it here.
-                            if (items.Any(i => bounds[i.Id].IntersectsWith(s.Area) && bounds[i.Id].Top < s.Area.Top - 0.01)) DrawPaper(p, page.Paper, new Rect(full.TopLeft, new Point(full.Right, s.Area.Top)), m, true);
-                            if (items.Any(i => bounds[i.Id].IntersectsWith(s.Area) && bounds[i.Id].Bottom > s.Area.Bottom + 0.01)) DrawPaper(p, page.Paper, new Rect(new Point(full.Left, s.Area.Bottom), full.BottomRight), m, true);
+                            if (items.Any(i => bounds[i.Id].IntersectsWith(s.Area) && bounds[i.Id].Top < s.Area.Top - 0.01)) DrawPaper(doc, p, page.Paper, new Rect(full.TopLeft, new Point(full.Right, s.Area.Top)), m, true);
+                            if (items.Any(i => bounds[i.Id].IntersectsWith(s.Area) && bounds[i.Id].Bottom > s.Area.Bottom + 0.01)) DrawPaper(doc, p, page.Paper, new Rect(new Point(full.Left, s.Area.Bottom), full.BottomRight), m, true);
                             Fpdf.FPDFPage_GenerateContent(p); Fpdf.FPDF_ClosePage(p);
                             continue;
                         }
@@ -133,9 +133,14 @@ public static class PdfExport
     }
 
     /// <summary>Colour and lines of the paper in one area of the note.</summary>
-    private static void DrawPaper(IntPtr page, Paper paper, Rect a, Matrix m, bool cover)
+    private static void DrawPaper(IntPtr doc, IntPtr page, Paper paper, Rect a, Matrix m, bool cover)
     {
-        if (cover || paper.Color != "#FFFFFF")
+        if (paper.Texture is { } t && Textures.Find(t.File) != null && a.Width > 0 && a.Height > 0)
+        {
+            double k = Math.Min(2, Math.Sqrt(8e6 / (a.Width * a.Height)));
+            InsertBitmap(doc, page, Picture(a, k, dc => NoteCanvas.FillPaper(dc, paper, a, k)), a, m, true);
+        }
+        else if (cover || paper.Color != "#FFFFFF")
         {
             var to = new Rect(m.Transform(a.TopLeft), m.Transform(a.BottomRight));
             var sheet = Fpdf.FPDFPageObj_CreateNewPath((float)to.Left, (float)to.Top);
@@ -181,6 +186,7 @@ public static class PdfExport
     {
         switch (item)
         {
+            case StrokeItem { Texture: { } } or ShapeItem { Texture: { } } when Pattern(doc, page, item, m): break;
             case StrokeItem s:
                 Fill(page, s.Ink.GetGeometry(), Item.ParseColor(s.Color), m, s.Highlighter);
                 break;
@@ -240,6 +246,25 @@ public static class PdfExport
         Fpdf.FPDFPage_InsertObject(page, path);
     }
 
+    /// <summary>Ink with a texture becomes a picture at 288 dots per inch. False when its texture is missing, and then it is drawn in its colour.</summary>
+    private static bool Pattern(IntPtr doc, IntPtr page, Item item, Matrix m)
+    {
+        var texture = (item as StrokeItem)?.Texture ?? (item as ShapeItem)?.Texture; if (texture == null || Textures.Find(texture.File) == null) return false;
+        var a = item.Bounds; a.Inflate(1, 1); double k = Math.Min(3, Math.Sqrt(6e6 / (a.Width * a.Height)));
+        InsertBitmap(doc, page, Picture(a, k, dc =>
+        {
+            if (item is StrokeItem s) { dc.PushOpacity(s.Highlighter ? NoteCanvas.HighlighterOpacity : 1); s.Draw(dc); dc.Pop(); }
+            else if (item is ShapeItem h) dc.DrawGeometry(null, h.Pen, h.Outline);
+        }), a, m, false);
+        return true;
+    }
+
+    private static BitmapSource Picture(Rect a, double k, Action<DrawingContext> draw)
+    {
+        var v = new DrawingVisual(); using (var dc = v.RenderOpen()) { dc.PushTransform(new MatrixTransform(k, 0, 0, k, -a.X * k, -a.Y * k)); draw(dc); }
+        var b = new RenderTargetBitmap(Math.Max(1, (int)Math.Round(a.Width * k)), Math.Max(1, (int)Math.Round(a.Height * k)), 96, 96, PixelFormats.Pbgra32); b.Render(v); b.Freeze(); return b;
+    }
+
     private static void InsertPdf(IntPtr doc, IntPtr page, MediaItem p, Matrix m, string path, Dictionary<(string, int, Rect), IntPtr> forms)
     {
         if (!File.Exists(path)) return;
@@ -279,8 +304,13 @@ public static class PdfExport
         BitmapSource b;
         try { b = Pictures.Part(Pictures.Load(path), p.Crop); }
         catch (Exception e) when (e is IOException or NotSupportedException or FileFormatException) { return; }
+        InsertBitmap(doc, page, b, p.Bounds, m, Path.GetExtension(path) is ".jpg" or ".jpeg");
+    }
+
+    private static void InsertBitmap(IntPtr doc, IntPtr page, BitmapSource b, Rect at, Matrix m, bool jpeg)
+    {
         var o = Fpdf.FPDFPageObj_NewImageObj(doc);
-        if (Path.GetExtension(path) is ".jpg" or ".jpeg") LoadJpeg(o, b);
+        if (jpeg) LoadJpeg(o, b);
         else
         {
             var c = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0);
@@ -290,7 +320,7 @@ public static class PdfExport
             Fpdf.FPDFImageObj_SetBitmap(0, 0, o, bmp);
             Fpdf.FPDFBitmap_Destroy(bmp); pin.Free();
         }
-        var t = new Matrix(p.W, 0, 0, -p.H, p.X, p.Y + p.H); t.Append(m);
+        var t = new Matrix(at.Width, 0, 0, -at.Height, at.X, at.Bottom); t.Append(m);
         Fpdf.FPDFPageObj_Transform(o, t.M11, t.M12, t.M21, t.M22, t.OffsetX, t.OffsetY);
         Fpdf.FPDFPage_InsertObject(page, o);
     }

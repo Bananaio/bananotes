@@ -32,6 +32,8 @@ Reading the files is safe at any time. **Writing to them while BanaNotes is open
 
 `Level` is how deep a page lies inside the pages above it, from 0 to 2, and is left out when 0. `Folded` hides the pages inside. Pages that exist as files but are missing from the list are added to it at the next start.
 
+A notebook can have a `Color` too. Without one it is shown plain.
+
 ## pages/ID.json
 
 ```json
@@ -57,3 +59,13 @@ Reading the files is safe at any time. **Writing to them while BanaNotes is open
 | `media` | `Asset`: file name in `assets`. `Page`: page of the PDF from 0, or -1 for a picture. `X`, `Y`, `W`, `H`: the visible part. `CropX`, `CropY`, `CropW`, `CropH`: which part that is, from 0 to 1 |
 
 `Runs` gives parts of a text their own look: `Start`, `Length`, and any of `Bold`, `Italic`, `Underline`, `Strike`, `Color`, `Mark` (marker colour), `Font`, `Scale` (compared with `Size`).
+
+## Textures
+
+Notebooks, sections, `Paper`, strokes and shapes can have a `Texture` beside their `Color`. It is a picture that is repeated in place of the colour. `Color` is then the average of the picture, or the paper below a softer one, and can be used alone. Programs that don't know textures can leave them out.
+
+```json
+"Texture": { "File": "HASH.png", "Size": 76, "X": 12, "Y": 40, "Strength": 1 }
+```
+
+`File` is in `assets`. `Size` is the width of the pattern, and `X` and `Y` are where it starts, 0 when left out. `Strength` is from 0 to 1 and only counts for paper. If the left and right or the top and bottom edges of the picture don't meet, it is repeated mirrored.
